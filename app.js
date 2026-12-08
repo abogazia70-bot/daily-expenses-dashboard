@@ -10,6 +10,13 @@ let sheetRequestSequence = 0;
 
 const sheetConfig = window.LEDGER_CONFIG || { webAppUrl: '' };
 const isSheetConnected = Boolean(sheetConfig.webAppUrl);
+const googleAuthLink = document.getElementById('googleAuthLink');
+
+if (isSheetConnected && googleAuthLink) {
+    const authorizationUrl = new URL(sheetConfig.webAppUrl);
+    authorizationUrl.searchParams.set('authorize', '1');
+    googleAuthLink.href = authorizationUrl.toString();
+}
 
 const lockScreen = document.getElementById('lockScreen');
 const app = document.getElementById('app');
@@ -452,6 +459,47 @@ function roundedRect(context, x, y, width, height, radius, fill) {
     context.fill();
 }
 
+function wrapCanvasText(context, text, maxWidth) {
+    const words = String(text || '—').split(/\s+/).filter(Boolean);
+    const lines = [];
+    let line = '';
+
+    words.forEach((word) => {
+        const candidate = line ? `${line} ${word}` : word;
+        if (context.measureText(candidate).width <= maxWidth) {
+            line = candidate;
+            return;
+        }
+
+        if (line) {
+            lines.push(line);
+        }
+
+        if (context.measureText(word).width <= maxWidth) {
+            line = word;
+            return;
+        }
+
+        let fragment = '';
+        Array.from(word).forEach((character) => {
+            const nextFragment = fragment + character;
+            if (fragment && context.measureText(nextFragment).width > maxWidth) {
+                lines.push(fragment);
+                fragment = character;
+            } else {
+                fragment = nextFragment;
+            }
+        });
+        line = fragment;
+    });
+
+    if (line) {
+        lines.push(line);
+    }
+
+    return lines.length ? lines : ['—'];
+}
+
 async function exportDailyImage() {
     const date = document.getElementById('reportDate').value;
     if (!date) {
@@ -464,20 +512,45 @@ async function exportDailyImage() {
     const spent = dailyRows.reduce((total, row) => total + row.spent, 0);
     const closingBalance = dailyRows[0]?.balance ?? 0;
     const openingBalance = closingBalance - received + spent;
-    const width = 1200;
+    const width = 1600;
     const headerHeight = 250;
     const tableHeaderHeight = 58;
-    const rowHeight = 64;
+    const minimumRowHeight = 64;
+    const lineHeight = 23;
     const footerHeight = 68;
-    const height = headerHeight + tableHeaderHeight + Math.max(dailyRows.length, 1) * rowHeight + footerHeight;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
 
     if (document.fonts?.ready) {
         await document.fonts.ready;
     }
+
+    const columns = [
+        { title: 'رقم', right: width - 58, width: 70 },
+        { title: 'التاريخ', right: width - 145, width: 115 },
+        { title: 'البيان', right: width - 290, width: 255 },
+        { title: 'المستلم', right: width - 610, width: 145 },
+        { title: 'المصروف', right: width - 790, width: 145 },
+        { title: 'الرصيد', right: width - 970, width: 150 },
+        { title: 'ملاحظات', right: 470, width: 400 },
+    ];
+    const reportRows = dailyRows.map((row) => {
+        const description = displayDescription(row);
+        const notes = row.notes || '—';
+        return { row, description, notes };
+    });
+    const measureCanvas = document.createElement('canvas');
+    const measureContext = measureCanvas.getContext('2d');
+    measureContext.font = '600 14px Cairo, Tahoma, Arial';
+    reportRows.forEach((item) => {
+        item.descriptionLines = wrapCanvasText(measureContext, item.description, columns[2].width);
+        item.noteLines = wrapCanvasText(measureContext, item.notes, columns[6].width);
+        item.height = Math.max(minimumRowHeight, Math.max(item.descriptionLines.length, item.noteLines.length) * lineHeight + 22);
+    });
+    const rowHeightForEmptyState = dailyRows.length ? 0 : minimumRowHeight;
+    const height = headerHeight + tableHeaderHeight + reportRows.reduce((total, item) => total + item.height, rowHeightForEmptyState) + footerHeight;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
 
     context.fillStyle = '#f1f5f9';
     context.fillRect(0, 0, width, height);
@@ -521,16 +594,6 @@ async function exportDailyImage() {
 
     const tableTop = headerHeight;
     roundedRect(context, 40, tableTop, width - 80, tableHeaderHeight, 12, '#dce5ef');
-    const columns = [
-        { title: 'رقم', right: width - 58 },
-        { title: 'التاريخ', right: width - 135 },
-        { title: 'البيان', right: width - 250 },
-        { title: 'المستلم', right: width - 625 },
-        { title: 'المصروف', right: width - 790 },
-        { title: 'الرصيد', right: width - 950 },
-        { title: 'ملاحظات', right: 150 },
-    ];
-
     context.font = '700 15px Cairo, Tahoma, Arial';
     context.fillStyle = '#334155';
     columns.forEach((column) => context.fillText(column.title, column.right, tableTop + tableHeaderHeight / 2));
@@ -541,25 +604,31 @@ async function exportDailyImage() {
         context.font = '600 19px Cairo, Tahoma, Arial';
         context.fillText('لا توجد حركات مسجلة في هذا اليوم', width / 2, tableTop + tableHeaderHeight + 42);
     } else {
-        dailyRows.forEach((row, index) => {
-            const rowTop = tableTop + tableHeaderHeight + index * rowHeight;
+        let rowTop = tableTop + tableHeaderHeight;
+        reportRows.forEach((item, index) => {
+            const { row } = item;
             context.fillStyle = index % 2 === 0 ? '#ffffff' : '#f8fafc';
-            context.fillRect(40, rowTop, width - 80, rowHeight);
+            context.fillRect(40, rowTop, width - 80, item.height);
             context.font = '600 14px Cairo, Tahoma, Arial';
             context.fillStyle = '#1e293b';
             const values = [
                 String(row.id),
                 row.date,
-                displayDescription(row),
+                item.description,
                 row.received > 0 ? formatMoney(row.received) : '—',
                 row.spent > 0 ? formatMoney(row.spent) : '—',
                 formatMoney(row.balance),
-                row.notes || '—',
+                item.notes,
             ];
             columns.forEach((column, columnIndex) => {
                 context.fillStyle = columnIndex === 3 && row.received > 0 ? '#15803d' : columnIndex === 4 && row.spent > 0 ? '#b91c1c' : '#1e293b';
-                context.fillText(values[columnIndex], column.right, rowTop + rowHeight / 2, columnIndex === 2 ? 320 : columnIndex === 6 ? 180 : 130);
+                const lines = columnIndex === 2 ? item.descriptionLines : columnIndex === 6 ? item.noteLines : [values[columnIndex]];
+                const firstLineY = rowTop + (item.height - (lines.length - 1) * lineHeight) / 2;
+                lines.forEach((line, lineIndex) => {
+                    context.fillText(line, column.right, firstLineY + lineIndex * lineHeight);
+                });
             });
+            rowTop += item.height;
         });
     }
 
@@ -584,10 +653,22 @@ async function exportDailyImage() {
     showToast(`اتحفظت صورة يوم ${readableDate}.`);
 }
 
-unlockForm.addEventListener('submit', (event) => {
+unlockForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    lockScreen.hidden = true;
-    app.hidden = false;
+    const loginMessage = document.getElementById('loginMessage');
+    const submitButton = unlockForm.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    loginMessage.textContent = 'بنتحقق من حساب Google وصلاحية الشيت...';
+
+    try {
+        await loadSheetData();
+        lockScreen.hidden = true;
+        app.hidden = false;
+    } catch (error) {
+        loginMessage.textContent = 'مافيش صلاحية لقراءة الشيت. افتح تسجيل الدخول بحساب Google، ولو الحساب مش مشارك في الشيت اطلب من المالك يضيفه، وبعدها ارجع واضغط متابعة.';
+    } finally {
+        submitButton.disabled = false;
+    }
 });
 
 document.getElementById('lockButton').addEventListener('click', () => {

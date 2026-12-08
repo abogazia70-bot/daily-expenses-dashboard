@@ -13,9 +13,11 @@
       <div class="lock-mark" aria-hidden="true">▣</div>
       <p class="lock-eyebrow">دفتر العُهد والمصاريف</p>
       <h1 id="lockTitle">دخول الداش بورد</h1>
-      <p class="lock-description">سجّل الدخول بحساب Google المصرّح له بفتح الشيت</p>
-      <button class="btn btn-primary lock-submit" type="submit">فتح الداشبورد <span aria-hidden="true">←</span></button>
-      <p class="preview-note">بيانات الشيت متاحة لحساب Google المصرّح فقط</p>
+      <p class="lock-description">استخدم حساب Google المصرّح له بفتح الشيت</p>
+      <a id="googleAuthLink" class="btn btn-primary lock-submit" href="#" target="_blank" rel="noopener">تسجيل الدخول بحساب Google <span aria-hidden="true">↗</span></a>
+      <button class="btn btn-ghost lock-check" type="submit">متابعة بعد تسجيل الدخول</button>
+      <p id="loginMessage" class="login-message" role="status" aria-live="polite"></p>
+      <p class="preview-note">لو الحساب مش واخد صلاحية على الشيت، اطلب من المالك يشاركه معاك. Google هو اللي بيتحقق من حسابك؛ مفيش باسورد منفصل للداشبورد.</p>
     </form>
   </section>
 
