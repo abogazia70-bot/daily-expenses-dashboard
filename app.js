@@ -402,7 +402,6 @@ function editTransaction(item) {
     const notes = document.getElementById('txNotes').value.trim() || '—';
     const date = document.getElementById('txDate').value;
     const isReceived = typeInput.value === 'received';
-    const isReceived = typeInput.value === 'received';
     const updatedReceived = isReceived ? amount : 0;
     const updatedSpent = isReceived ? 0 : amount;
     const oldNet = item.received - item.spent;
@@ -677,6 +676,7 @@ txForm.addEventListener('submit', async (event) => {
     const description = document.getElementById('txDesc').value.trim();
     const notes = document.getElementById('txNotes').value.trim() || '—';
     const date = document.getElementById('txDate').value;
+    const isReceived = typeInput.value === 'received';
 
     if (!Number.isFinite(amount) || amount <= 0 || !description || !date) {
         message.textContent = 'راجع المبلغ والبيان والتاريخ.';
