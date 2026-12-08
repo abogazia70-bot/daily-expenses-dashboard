@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f172a">
+  <title>متابعة العهدة والمصاريف</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <section id="lockScreen" class="lock-screen" aria-labelledby="lockTitle">
+    <form id="unlockForm" class="lock-card">
+      <div class="lock-mark" aria-hidden="true">▣</div>
+      <p class="lock-eyebrow">دفتر العُهد والمصاريف</p>
+      <h1 id="lockTitle">دخول الداش بورد</h1>
+      <p class="lock-description">سجّل الدخول بحساب Google المصرّح له بفتح الشيت</p>
+      <button class="btn btn-primary lock-submit" type="submit">فتح الداشبورد <span aria-hidden="true">←</span></button>
+      <p class="preview-note">بيانات الشيت متاحة لحساب Google المصرّح فقط</p>
+    </form>
+  </section>
+
+  <main id="app" class="container" hidden>
+    <header class="top-bar">
+      <div class="title">
+        <div class="title-mark" aria-hidden="true">▣</div>
+        <div>
+          <h1>متابعة العهدة والمصاريف</h1>
+          <p id="syncStatus"><span class="status-dot"></span>جارٍ الاتصال بالشيت...</p>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="addButton" class="btn btn-primary" type="button"><span aria-hidden="true">＋</span> إدخال حركات</button>
+        <button id="refreshButton" class="btn btn-ghost" type="button"><span aria-hidden="true">↻</span> تحديث</button>
+        <button id="lockButton" class="btn btn-ghost" type="button"><span aria-hidden="true">⌑</span> قفل</button>
+      </div>
+    </header>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <section class="stats-grid" aria-label="ملخص الحساب">
+      <article class="stat stat-balance"><div class="stat-heading"><span class="stat-icon">◉</span><span class="label">الرصيد الحالي</span></div><div id="statBalance" class="val">٠٫٠٠ <small>ج.م</small></div><div class="stat-caption">الرصيد المتبقي من العهدة</div></article>
+      <article class="stat"><div class="stat-heading"><span class="stat-icon icon-green">↓</span><span class="label">إجمالي المستلم</span></div><div id="statReceived" class="val green">٠٫٠٠ <small>ج.م</small></div><div class="stat-caption">إجمالي العُهد المضافة</div></article>
+      <article class="stat"><div class="stat-heading"><span class="stat-icon icon-red">↑</span><span class="label">إجمالي المصروف</span></div><div id="statSpent" class="val red">٠٫٠٠ <small>ج.م</small></div><div class="stat-caption">إجمالي الحركات المصروفة</div></article>
+      <article class="stat"><div class="stat-heading"><span class="stat-icon icon-blue">≋</span><span class="label">عدد الحركات</span></div><div id="statCount" class="val">0</div><div class="stat-caption">حركة مسجلة في اليومية</div></article>
+    </section>
+
+    <section class="panel ledger-panel" aria-labelledby="ledgerHeading">
+      <div class="section-heading ledger-heading"><div><span class="section-kicker">اليومية</span><h2 id="ledgerHeading">سجل الحركات</h2></div><span id="resultCount" class="count-badge">0</span></div>
+      <section id="batchPanel" class="batch-entry" aria-labelledby="batchHeading">
+        <div class="batch-heading"><h3 id="batchHeading">إضافة حركة سريعة</h3></div>
+        <div class="draft-table-wrap"><table class="draft-table"><thead><tr><th>نوع الحركة</th><th>التصنيف</th><th>التاريخ</th><th>البيان</th><th>المبلغ</th><th>ملاحظات</th><th>الرصيد المتوقع</th><th>حفظ</th></tr></thead><tbody id="draftBody"></tbody></table></div>
+        <p id="batchMessage" class="batch-message" role="status" aria-live="polite"></p>
+      </section>
+      <div class="filters">
+        <label class="search-field"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="ابحث بأي كلمة: البيان، الملاحظات، المبلغ..." aria-label="ابحث في كل تفاصيل الحركات"></label>
+        <label class="filter-select"><span class="sr-only">تصفية حسب النوع</span><select id="filterType"><option value="all">كل الحركات</option><option value="spent">المصروفات فقط</option><option value="received">الاستلام فقط</option></select></label>
+        <div class="daily-export"><label for="reportDate">صورة يوم</label><input id="reportDate" type="date"><button id="exportButton" class="btn btn-ghost" type="button"><span aria-hidden="true">▧</span> حفظ صورة اليوم</button></div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>التاريخ</th><th>البيان</th><th>المستلم</th><th>المصروف</th><th>الرصيد</th><th>ملاحظات</th><th>إجراءات</th></tr></thead>
+          <tbody id="txBody"></tbody>
+        </table>
+        <div id="emptyState" class="empty-state" hidden>مفيش حركات مطابقة للبحث.</div>
+      </div>
+      <footer class="table-footer"><span>التعديلات تُحفظ مباشرةً في الشيت</span><span id="footerStatus" class="footer-status"><i></i> جارٍ الاتصال بالشيت...</span></footer>
+    </section>
+  </main>
+
+  <dialog id="transactionDialog" class="transaction-dialog" aria-labelledby="dialogTitle">
+    <form id="txForm" class="dialog-card">
+      <div class="dialog-heading"><div><span class="section-kicker">دفتر اليومية</span><h2 id="dialogTitle">إضافة حركة جديدة</h2></div><button id="closeDialog" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
+      <input id="editingId" type="hidden">
+      <div class="form-grid">
+        <label class="field"><span>نوع الحركة</span><select id="txType"><option value="spent">مصروف (خصم)</option><option value="received">استلام عهدة (إضافة)</option></select></label>
+        <label class="field"><span>التصنيف</span><select id="txCat"><option value="مواصلات">مواصلات</option><option value="تصوير">تصوير</option><option value="شهادات ورسوم">شهادات ورسوم</option><option value="أخرى">أخرى</option></select></label>
+        <label class="field"><span>المبلغ</span><span class="input-wrap"><input id="txAmount" type="number" min="0.01" step="0.01" placeholder="٠٫٠٠" required><span>ج.م</span></span></label>
+        <label class="field"><span>البيان</span><input id="txDesc" type="text" placeholder="مثال: الموقف الجديد" required></label>
+        <label class="field"><span>ملاحظات <small>(اختياري)</small></span><input id="txNotes" type="text" placeholder="اكتب ملاحظة"></label>
+        <label class="field"><span>التاريخ</span><input id="txDate" type="date" required></label>
+      </div>
+      <p id="formMsg" class="form-message" role="status" aria-live="polite"></p>
+      <div class="dialog-actions"><button id="cancelDialog" class="btn btn-ghost" type="button">إلغاء</button><button id="saveBtn" class="btn btn-green" type="submit"><span aria-hidden="true">✓</span> حفظ الحركة</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="deleteDialog" class="transaction-dialog delete-dialog" aria-labelledby="deleteTitle">
+    <div class="dialog-card delete-card">
+      <div class="delete-icon" aria-hidden="true">!</div>
+      <span class="section-kicker">تأكيد الحذف</span>
+      <h2 id="deleteTitle">حذف الحركة؟</h2>
+      <p id="deleteMessage">هتتحذف الحركة المحددة من اليومية.</p>
+      <div class="dialog-actions"><button id="cancelDelete" class="btn btn-ghost" type="button">رجوع</button><button id="confirmDelete" class="btn btn-danger" type="button">حذف الحركة</button></div>
+    </div>
+  </dialog>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
