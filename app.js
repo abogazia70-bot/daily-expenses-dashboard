@@ -69,6 +69,7 @@ window.addEventListener('message', (event) => {
 function isTrustedBridgeOrigin(origin) {
     return origin === 'https://script.google.com'
         || /^https:\/\/[a-z0-9-]+\.script\.googleusercontent\.com$/.test(origin)
+        || /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin)
         || /^https:\/\/script\.googleusercontent\.com$/.test(origin);
 }
 
