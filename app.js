@@ -820,18 +820,35 @@ function setAuthMode(mode) {
     const verificationField = document.getElementById('verificationField');
     const emailField = document.getElementById('loginEmail').closest('label');
     const passwordField = document.getElementById('loginPassword').closest('label');
+    const passwordLabel = passwordField.querySelector('span');
+    const lockTitle = document.getElementById('lockTitle');
+    const lockDescription = document.querySelector('.lock-description');
     verificationField.hidden = !isVerify;
     emailField.hidden = isVerify;
     passwordField.hidden = isVerify;
     confirmPasswordField.hidden = !isRegister;
     document.getElementById('verificationCode').required = isVerify;
+    document.getElementById('loginEmail').required = !isVerify;
+    document.getElementById('loginPassword').required = !isVerify;
     document.getElementById('confirmPassword').required = isRegister;
     document.getElementById('loginPassword').autocomplete = isRegister ? 'new-password' : 'current-password';
     document.getElementById('loginEmail').readOnly = isVerify;
+    passwordLabel.textContent = isRegister ? 'أنشئ كلمة مرور' : 'كلمة المرور';
+    lockTitle.textContent = isVerify ? 'تأكيد الإيميل' : isRegister ? 'إنشاء كلمة مرور' : 'دخول الداشبورد';
+    lockDescription.textContent = isVerify
+        ? 'اكتب رمز التحقق الذي أرسلناه إلى إيميلك'
+        : isRegister
+            ? 'اكتب كلمة مرور جديدة من 8 أحرف أو أكثر، ثم أكدها'
+            : 'استخدم نفس الإيميل المضاف في صلاحيات الشيت';
     loginButton.textContent = isVerify ? 'تأكيد الإيميل' : isRegister ? 'إرسال رمز التحقق' : 'تسجيل الدخول';
     authModeButton.hidden = isVerify;
-    authModeButton.textContent = isRegister ? 'عندي كلمة مرور بالفعل — تسجيل الدخول' : 'أول مرة؟ أنشئ كلمة مرور';
+    authModeButton.textContent = isRegister ? 'رجوع لتسجيل الدخول' : 'أول مرة؟ أنشئ كلمة مرور';
     loginMessage.textContent = '';
+    if (isRegister) {
+        document.getElementById('loginPassword').value = '';
+        document.getElementById('confirmPassword').value = '';
+        window.requestAnimationFrame(() => document.getElementById('loginPassword').focus());
+    }
 }
 
 function activateSession(payload) {
