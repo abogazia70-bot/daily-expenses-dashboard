@@ -1,4 +1,4 @@
 window.LEDGER_CONFIG = {
-    webAppUrl: 'https://script.google.com/macros/s/AKfycbxIFYqsoBiFchoOmzdWAt34jq5bBIq5HWS33PKBZquwUxiq8O3M2_Vp_i0MCciOOj8i/exec',
+    webAppUrl: 'https://script.google.com/macros/s/AKfycbwgsdA8rsRbdAxLlBRoYQZme8oWxL-gW0-4_IVipvq_0oS5z30jd25JJygIIaOKrsJY/exec',
 };
 

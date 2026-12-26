@@ -44,7 +44,7 @@ window.addEventListener('message', (event) => {
         return;
     }
 
-    if (event.source !== apiBridge.contentWindow || typeof event.data?.encoded !== 'string') {
+    if (typeof event.data?.encoded !== 'string') {
         return;
     }
 
