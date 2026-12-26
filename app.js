@@ -3,29 +3,170 @@ let currentBalance = 0;
 let totalReceived = 0;
 let totalSpent = 0;
 let totalCount = 0;
+let categories = ['مواصلات', 'تصوير', 'شهادات ورسوم', 'أخرى'];
+let currentUser = null;
+let sessionToken = '';
+let currentPage = 1;
+let pageSize = 25;
 let toastTimer;
 let draftRowSequence = 0;
 let pendingDeleteId = null;
-let sheetRequestSequence = 0;
+let pendingUserAction = null;
+let categoryDialogTarget = null;
+let apiQueue = Promise.resolve();
 
 const sheetConfig = window.LEDGER_CONFIG || { webAppUrl: '' };
 const isSheetConnected = Boolean(sheetConfig.webAppUrl);
-const googleAuthLink = document.getElementById('googleAuthLink');
-
-if (isSheetConnected && googleAuthLink) {
-    const authorizationUrl = new URL(sheetConfig.webAppUrl);
-    authorizationUrl.searchParams.set('authorize', '1');
-    googleAuthLink.href = authorizationUrl.toString();
-}
+const SESSION_STORAGE_KEY = 'ledgerDashboardSession';
+const CREATE_CATEGORY_VALUE = '__create_category__';
+const apiBridge = document.getElementById('apiBridge');
+const apiBridgeForm = document.getElementById('apiBridgeForm');
 
 const lockScreen = document.getElementById('lockScreen');
 const app = document.getElementById('app');
 const unlockForm = document.getElementById('unlockForm');
+const loginMessage = document.getElementById('loginMessage');
+const loginButton = document.getElementById('loginButton');
+const authModeButton = document.getElementById('authModeButton');
+const confirmPasswordField = document.getElementById('confirmPasswordField');
 const txForm = document.getElementById('txForm');
 const typeInput = document.getElementById('txType');
 const categoryInput = document.getElementById('txCat');
 const dialog = document.getElementById('transactionDialog');
 const message = document.getElementById('formMsg');
+
+let authMode = 'login';
+let pendingBridgeRequest = null;
+let pendingRegistration = null;
+
+window.addEventListener('message', (event) => {
+    if (!pendingBridgeRequest || !isTrustedBridgeOrigin(event.origin)) {
+        return;
+    }
+
+    if (event.source !== apiBridge.contentWindow || typeof event.data?.encoded !== 'string') {
+        return;
+    }
+
+    try {
+        const decoded = decodeBridgePayload(event.data.encoded);
+        if (decoded.nonce !== pendingBridgeRequest.nonce) {
+            return;
+        }
+
+        window.clearTimeout(pendingBridgeRequest.timeout);
+        const request = pendingBridgeRequest;
+        pendingBridgeRequest = null;
+        request.resolve(decoded.response);
+    } catch (error) {
+        const request = pendingBridgeRequest;
+        pendingBridgeRequest = null;
+        window.clearTimeout(request.timeout);
+        request.reject(new Error('تعذر قراءة رد الشيت. حاول مرة أخرى.'));
+    }
+});
+
+function isTrustedBridgeOrigin(origin) {
+    return origin === 'https://script.google.com'
+        || /^https:\/\/[a-z0-9-]+\.script\.googleusercontent\.com$/.test(origin)
+        || /^https:\/\/script\.googleusercontent\.com$/.test(origin);
+}
+
+function decodeBridgePayload(encoded) {
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function createNonce() {
+    return `${Date.now()}-${crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)}`;
+}
+
+function apiCall(payload) {
+    const runRequest = () => new Promise((resolve, reject) => {
+        if (!isSheetConnected) {
+            reject(new Error('رابط الشيت غير مضبوط في ملف config.js.'));
+            return;
+        }
+
+        if (pendingBridgeRequest) {
+            reject(new Error('فيه عملية تانية لسه شغالة. استنى لحظة وجرب تاني.'));
+            return;
+        }
+
+        const origin = window.location.origin;
+        if (origin === 'null') {
+            reject(new Error('افتح الداشبورد من Laragon أو الاستضافة، مش مباشرةً كملف file://.'));
+            return;
+        }
+
+        const nonce = createNonce();
+        const requestPayload = { ...payload, origin, nonce };
+        const formData = document.createElement('input');
+        formData.type = 'hidden';
+        formData.name = 'payload';
+        formData.value = JSON.stringify(requestPayload);
+        apiBridgeForm.replaceChildren(formData);
+        apiBridgeForm.action = sheetConfig.webAppUrl;
+        apiBridgeForm.target = apiBridge.name;
+        apiBridgeForm.enctype = 'application/x-www-form-urlencoded';
+
+        const timeout = window.setTimeout(() => {
+            if (!pendingBridgeRequest || pendingBridgeRequest.nonce !== nonce) {
+                return;
+            }
+            pendingBridgeRequest = null;
+            reject(new Error('انتهى وقت الاتصال بالشيت. تحقق من الإنترنت وحاول مرة أخرى.'));
+        }, 30000);
+
+        pendingBridgeRequest = { nonce, resolve, reject, timeout };
+        apiBridgeForm.submit();
+    });
+
+    const request = apiQueue.then(runRequest, runRequest);
+    apiQueue = request.catch(() => undefined);
+    return request.then((response) => {
+        if (!response?.ok) {
+            const error = new Error(response?.message || 'العملية لم تكتمل.');
+            error.code = response?.error || 'REQUEST_FAILED';
+            throw error;
+        }
+        return response;
+    });
+}
+
+function applyLedgerPayload(payload) {
+    rowsData = (payload.rows || []).map((row) => {
+        const description = String(row.description || '');
+        const separator = description.indexOf(': ');
+        const category = separator > 0 ? description.slice(0, separator) : '';
+        return {
+            ...row,
+            date: parseSheetDate(row.date),
+            category,
+            description: separator > 0 ? description.slice(separator + 2) : description,
+            notes: row.notes || '—',
+        };
+    });
+    currentBalance = Number(payload.balance) || 0;
+    totalReceived = rowsData.reduce((sum, row) => sum + (Number(row.received) || 0), 0);
+    totalSpent = rowsData.reduce((sum, row) => sum + (Number(row.spent) || 0), 0);
+    totalCount = rowsData.length;
+    categories = [...new Set(categories.concat(payload.categories || [], rowsData.map((row) => row.category).filter(Boolean)))];
+    updateCategorySelects();
+    updateStats();
+    renderTable();
+    updateDraftPreview();
+    updateConnectionStatus('متصل بالشيت');
+}
+
+function updateConnectionStatus(text, failed = false) {
+    const className = failed ? 'status-dot failed' : 'status-dot';
+    document.getElementById('syncStatus').innerHTML = `<span class="${className}"></span>${text}`;
+    document.getElementById('footerStatus').innerHTML = `<i class="${failed ? 'failed' : ''}"></i> ${text}`;
+}
 
 function formatMoney(value) {
     return new Intl.NumberFormat('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
@@ -42,91 +183,55 @@ function parseSheetDate(value) {
     return isoDate ? `${isoDate[3]}/${isoDate[2]}/${isoDate[1]}` : text;
 }
 
-function loadSheetData() {
-    if (!isSheetConnected) {
-        return Promise.reject(new Error('SHEET_NOT_CONFIGURED'));
+async function loadSheetData() {
+    if (!sessionToken) {
+        throw new Error('سجّل الدخول الأول.');
     }
-
-    return new Promise((resolve, reject) => {
-        const callbackName = `ledgerCallback${Date.now()}${++sheetRequestSequence}`;
-        const script = document.createElement('script');
-        const timeout = window.setTimeout(() => {
-            delete window[callbackName];
-            script.remove();
-            reject(new Error('SHEET_READ_TIMEOUT'));
-        }, 15000);
-
-        window[callbackName] = (payload) => {
-            window.clearTimeout(timeout);
-            delete window[callbackName];
-            script.remove();
-            if (!payload?.ok) {
-                reject(new Error(payload?.error || 'SHEET_READ_FAILED'));
-                return;
-            }
-
-            rowsData = payload.rows.map((row) => {
-                const description = String(row.description || '');
-                const separator = description.indexOf(': ');
-                const category = separator > 0 ? description.slice(0, separator) : '';
-
-                return {
-                    ...row,
-                    date: parseSheetDate(row.date),
-                    category,
-                    description: separator > 0 ? description.slice(separator + 2) : description,
-                    notes: row.notes || '—',
-                };
-            });
-            currentBalance = Number(payload.balance) || 0;
-            totalReceived = rowsData.reduce((sum, row) => sum + (Number(row.received) || 0), 0);
-            totalSpent = rowsData.reduce((sum, row) => sum + (Number(row.spent) || 0), 0);
-            totalCount = rowsData.length;
-            updateStats();
-            renderTable();
-            updateDraftPreview();
-            document.getElementById('syncStatus').innerHTML = '<span class="status-dot"></span>متصل بشيت العُهد والمصروفات';
-            document.getElementById('footerStatus').innerHTML = '<i></i> متصل بالشيت';
-            resolve(payload);
-        };
-
-        script.onerror = () => {
-            window.clearTimeout(timeout);
-            delete window[callbackName];
-            script.remove();
-            reject(new Error('SHEET_READ_FAILED'));
-        };
-
-        const url = new URL(sheetConfig.webAppUrl);
-        url.searchParams.set('callback', callbackName);
-        url.searchParams.set('t', String(Date.now()));
-        script.src = url.toString();
-        document.head.append(script);
-    });
+    const payload = await apiCall({ action: 'getLedger', token: sessionToken });
+    applyLedgerPayload(payload);
+    return payload;
 }
 
 async function sendSheetMutation(mutation) {
-    if (!isSheetConnected) {
-        return false;
+    if (!currentUser?.canWrite) {
+        throw new Error('صلاحية حسابك مشاهدة فقط؛ لا يمكنك تسجيل أو تعديل أو حذف الحركات. اطلب من المالك صلاحية Editor على الشيت.');
     }
 
-    try {
-        await fetch(sheetConfig.webAppUrl, {
-            method: 'POST',
-            mode: 'no-cors',
-            credentials: 'include',
-            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-            body: JSON.stringify(mutation),
-        });
-        await new Promise((resolve) => window.setTimeout(resolve, 900));
-        await loadSheetData();
-        return true;
-    } catch (error) {
-        document.getElementById('syncStatus').innerHTML = '<span class="status-dot"></span>تعذر الاتصال بالشيت';
-        document.getElementById('footerStatus').innerHTML = '<i></i> فشل الاتصال بالشيت';
-        showToast('تأكد من تسجيل الدخول بحساب Google المصرّح ومن اتصال الإنترنت.', 'error');
-        return false;
+    const payload = await apiCall({ ...mutation, token: sessionToken });
+    applyLedgerPayload(payload);
+    return payload;
+}
+
+function displayApiError(error) {
+    if (error?.code === 'READ_ONLY_USER') {
+        return 'حسابك Viewer: تقدر تشوف الشيت لكن ما تقدرش تسجل أو تعدل أو تحذف. اطلب من المالك صلاحية Editor.';
     }
+    if (error?.code === 'SHEET_ACCESS_REQUIRED') {
+        return 'الإيميل ده مش واخد صلاحية على الشيت. اطلب من المالك إضافته، وبعدها جرّب تاني.';
+    }
+    if (error?.code === 'SESSION_EXPIRED' || error?.code === 'ACCOUNT_DISABLED') {
+        clearLocalSession();
+        showLogin(error.message || 'انتهت جلسة الدخول. سجّل الدخول مرة أخرى.');
+        return error.message || 'انتهت جلسة الدخول. سجّل الدخول مرة أخرى.';
+    }
+    return error?.message || 'العملية لم تكتمل. تحقق من الاتصال وحاول مرة أخرى.';
+}
+
+function setButtonBusy(button, busy, busyLabel) {
+    if (!button) {
+        return () => {};
+    }
+    const originalLabel = button.textContent.trim();
+    button.disabled = busy;
+    button.classList.toggle('is-loading', busy);
+    button.setAttribute('aria-busy', String(busy));
+    button.textContent = busy ? busyLabel : originalLabel;
+    return () => {
+        button.disabled = false;
+        button.classList.remove('is-loading');
+        button.setAttribute('aria-busy', 'false');
+        button.textContent = originalLabel;
+    };
 }
 
 function dateForInput(value) {
@@ -142,7 +247,43 @@ function todayISO() {
 function setToday() {
     const localDate = todayISO();
     document.getElementById('txDate').value = localDate;
-    document.getElementById('reportDate').value = localDate;
+    document.getElementById('reportFrom').value = localDate;
+    document.getElementById('reportTo').value = localDate;
+}
+
+function updateCategorySelects(selectedValues = new Map()) {
+    const selects = [categoryInput, ...document.querySelectorAll('.draft-category')];
+    selects.forEach((select) => {
+        const selected = selectedValues.get(select) || select.value;
+        const canCreate = true;
+        select.replaceChildren();
+        categories.forEach((category) => {
+            const option = document.createElement('option');
+            option.value = category;
+            option.textContent = category;
+            select.append(option);
+        });
+        const createOption = document.createElement('option');
+        createOption.value = CREATE_CATEGORY_VALUE;
+        createOption.textContent = '＋ إضافة تصنيف جديد';
+        createOption.dataset.createCategory = 'true';
+        select.append(createOption);
+        select.value = categories.includes(selected) ? selected : (categories[0] || 'أخرى');
+        if (!canCreate) {
+            createOption.disabled = true;
+        }
+    });
+}
+
+function handleCategorySelectChange(select) {
+    if (select.value !== CREATE_CATEGORY_VALUE) {
+        return;
+    }
+    categoryDialogTarget = select;
+    select.value = categories[0] || 'أخرى';
+    document.getElementById('newCategoryName').value = '';
+    document.getElementById('categoryMessage').textContent = '';
+    document.getElementById('categoryDialog').showModal();
 }
 
 function normalizeSearch(value) {
@@ -203,8 +344,13 @@ function renderTable() {
         return !query || rowSearchText(row).includes(query);
     });
 
+    const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+    currentPage = Math.min(currentPage, totalPages);
+    const startIndex = (currentPage - 1) * pageSize;
+    const visibleRows = filteredRows.slice(startIndex, startIndex + pageSize);
+
     body.replaceChildren();
-    filteredRows.forEach((item) => {
+    visibleRows.forEach((item) => {
         const row = document.createElement('tr');
         addCell(row, item.id);
         addCell(row, item.date);
@@ -226,6 +372,9 @@ function renderTable() {
 
     document.getElementById('emptyState').hidden = filteredRows.length > 0;
     document.getElementById('resultCount').textContent = `${new Intl.NumberFormat('ar-EG').format(filteredRows.length)} من ${new Intl.NumberFormat('ar-EG').format(totalCount)} حركة`;
+    document.getElementById('pageStatus').textContent = `صفحة ${currentPage} من ${totalPages}`;
+    document.getElementById('previousPage').disabled = currentPage <= 1;
+    document.getElementById('nextPage').disabled = currentPage >= totalPages;
 }
 
 function addDraftRow() {
@@ -235,15 +384,16 @@ function addDraftRow() {
     row.dataset.draftId = String(++draftRowSequence);
     row.innerHTML = `
         <td data-label="نوع الحركة"><select class="draft-type" aria-label="نوع الحركة"><option value="spent">مصروف</option><option value="received">استلام عهدة</option></select></td>
-        <td data-label="التصنيف"><select class="draft-category" aria-label="التصنيف"><option value="مواصلات">مواصلات</option><option value="تصوير">تصوير</option><option value="شهادات ورسوم">شهادات ورسوم</option><option value="أخرى">أخرى</option></select></td>
+        <td data-label="التصنيف"><select class="draft-category" aria-label="التصنيف"></select></td>
         <td data-label="التاريخ"><input class="draft-date" type="date" value="${today}" aria-label="التاريخ" required></td>
         <td data-label="البيان"><input class="draft-description" type="text" placeholder="البيان" aria-label="البيان" required></td>
         <td data-label="المبلغ"><input class="draft-amount" type="number" min="0.01" step="0.01" placeholder="٠٫٠٠" aria-label="المبلغ" required></td>
         <td data-label="ملاحظات"><input class="draft-notes" type="text" placeholder="ملاحظات" aria-label="ملاحظات اختيارية"></td>
         <td class="draft-balance" data-label="الرصيد المتوقع">—</td>
-        <td data-label="حفظ الحركة"><button id="saveDraftRows" class="btn btn-green draft-save" type="button" disabled>حفظ الحركة</button></td>
+        <td data-label="حفظ الحركة"><button class="btn btn-green draft-save" type="button" disabled>حفظ الحركة</button></td>
     `;
     body.append(row);
+    updateCategorySelects();
     updateDraftPreview();
     row.querySelector('.draft-description').focus();
 }
@@ -263,7 +413,7 @@ function readDraftRows() {
 function updateDraftPreview() {
     const drafts = readDraftRows();
     let expectedBalance = currentBalance;
-    let allDraftsAreValid = drafts.length > 0;
+
 
     drafts.forEach((draft) => {
         const hasAmount = Number.isFinite(draft.amount) && draft.amount > 0;
@@ -272,87 +422,53 @@ function updateDraftPreview() {
         }
 
         const isValid = hasAmount && Boolean(draft.date) && Boolean(draft.description);
-        if (!isValid) {
-            allDraftsAreValid = false;
-        }
         draft.element.querySelector('.draft-balance').textContent = hasAmount ? formatMoney(expectedBalance) : '—';
         draft.element.querySelector('.draft-category').disabled = draft.type === 'received';
+        draft.element.querySelector('.draft-save').disabled = !isValid;
     });
 
-    const saveButton = document.getElementById('saveDraftRows');
-    saveButton.textContent = 'حفظ الحركة';
-    saveButton.disabled = !allDraftsAreValid;
 }
 
-async function saveDraftRows() {
-    const drafts = readDraftRows();
+async function saveDraftRows(saveButton) {
+    const row = saveButton.closest('tr[data-draft-id]');
+    const draft = readDraftRows().find((item) => item.element === row);
     const batchMessage = document.getElementById('batchMessage');
-    const invalidDraft = drafts.find((draft) => !Number.isFinite(draft.amount) || draft.amount <= 0 || !draft.date || !draft.description);
-
-    if (drafts.length === 0 || invalidDraft) {
+    if (!draft || !Number.isFinite(draft.amount) || draft.amount <= 0 || !draft.date || !draft.description) {
         batchMessage.textContent = 'كمّل التاريخ والبيان والمبلغ قبل الحفظ.';
-        invalidDraft?.element.querySelector('.draft-description').focus();
+        draft?.element.querySelector('.draft-description').focus();
         return;
     }
 
-    const draft = drafts[0];
-    const received = draft.type === 'received' ? draft.amount : 0;
-    const spent = draft.type === 'spent' ? draft.amount : 0;
-
-    if (isSheetConnected) {
-        const saved = await sendSheetMutation({
+    const restoreButton = setButtonBusy(saveButton, true, 'جارٍ الحفظ...');
+    batchMessage.textContent = 'جارٍ تسجيل الحركة في الشيت...';
+    try {
+        await sendSheetMutation({
             action: 'add',
             type: draft.type,
             category: draft.category,
             date: draft.date,
             description: draft.description,
-            received,
-            spent,
+            received: draft.type === 'received' ? draft.amount : 0,
+            spent: draft.type === 'spent' ? draft.amount : 0,
             notes: draft.notes,
         });
-        if (!saved) return;
-
         draft.element.querySelector('.draft-type').value = 'spent';
         draft.element.querySelector('.draft-category').value = 'مواصلات';
         draft.element.querySelector('.draft-date').value = todayISO();
         draft.element.querySelector('.draft-description').value = '';
         draft.element.querySelector('.draft-amount').value = '';
         draft.element.querySelector('.draft-notes').value = '';
-        updateDraftPreview();
-        document.getElementById('batchMessage').textContent = 'اتحفظت الحركة في الشيت. السطر جاهز للحركة التالية.';
+        batchMessage.textContent = 'اتحفظت الحركة في الشيت. السطر جاهز للحركة التالية.';
         showToast('اتحفظت الحركة في Google Sheets.');
         draft.element.querySelector('.draft-description').focus();
-        return;
+    } catch (error) {
+        const errorMessage = displayApiError(error);
+        batchMessage.textContent = errorMessage;
+        showToast(errorMessage, 'error');
+    } finally {
+        restoreButton();
+        updateDraftPreview();
     }
-
-    currentBalance += received - spent;
-    totalReceived += received;
-    totalSpent += spent;
-    totalCount += 1;
-    rowsData.push({
-        id: Math.max(0, ...rowsData.map((row) => row.id)) + 1,
-        date: formatDate(draft.date),
-        description: draft.description,
-        category: draft.type === 'spent' ? draft.category : '',
-        received,
-        spent,
-        balance: currentBalance,
-        notes: draft.notes,
-    });
-
-    const draftRow = draft.element;
-    draftRow.querySelector('.draft-type').value = 'spent';
-    draftRow.querySelector('.draft-category').value = 'مواصلات';
-    draftRow.querySelector('.draft-date').value = todayISO();
-    draftRow.querySelector('.draft-description').value = '';
-    draftRow.querySelector('.draft-amount').value = '';
-    draftRow.querySelector('.draft-notes').value = '';
-    updateStats();
-    renderTable();
-    updateDraftPreview();
-    batchMessage.textContent = 'اتحفظت الحركة في المعاينة. السطر جاهز للحركة التالية.';
-    showToast('اتحفظت الحركة في المعاينة.');
-    draftRow.querySelector('.draft-description').focus();
 }
 
 function showToast(text, kind = 'success') {
@@ -448,8 +564,18 @@ function requestDelete(item) {
     document.getElementById('deleteDialog').showModal();
 }
 
-function getDailyRows(date) {
-    return rowsData.filter((row) => row.date === formatDate(date)).sort((first, second) => second.id - first.id);
+function sheetDateToIso(value) {
+    const match = String(value || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    return match ? `${match[3]}-${match[2]}-${match[1]}` : String(value || '');
+}
+
+function getPeriodRows(startDate, endDate) {
+    return rowsData
+        .filter((row) => {
+            const date = sheetDateToIso(row.date);
+            return date >= startDate && date <= endDate;
+        })
+        .sort((first, second) => first.id - second.id);
 }
 
 function roundedRect(context, x, y, width, height, radius, fill) {
@@ -500,18 +626,38 @@ function wrapCanvasText(context, text, maxWidth) {
     return lines.length ? lines : ['—'];
 }
 
-async function exportDailyImage() {
-    const date = document.getElementById('reportDate').value;
-    if (!date) {
-        showToast('اختار اليوم اللي عايز صورته.', 'error');
+async function exportPeriodImage() {
+    const startDate = document.getElementById('reportFrom').value;
+    const endDate = document.getElementById('reportTo').value;
+    if (!startDate || !endDate || startDate > endDate) {
+        showToast('اختار فترة صحيحة: تاريخ البداية قبل تاريخ النهاية.', 'error');
         return;
     }
 
-    const dailyRows = getDailyRows(date);
-    const received = dailyRows.reduce((total, row) => total + row.received, 0);
-    const spent = dailyRows.reduce((total, row) => total + row.spent, 0);
-    const closingBalance = dailyRows[0]?.balance ?? 0;
-    const openingBalance = closingBalance - received + spent;
+    const button = document.getElementById('exportButton');
+    const restoreButton = setButtonBusy(button, true, 'جارٍ تجهيز الصورة...');
+    try {
+        await renderPeriodImage(startDate, endDate);
+    } catch (error) {
+        showToast(error?.message || 'ماقدرتش أجهز الصورة، حاول تاني.', 'error');
+    } finally {
+        restoreButton();
+    }
+}
+
+async function renderPeriodImage(startDate, endDate) {
+    const reportRowsSource = getPeriodRows(startDate, endDate);
+    const received = reportRowsSource.reduce((total, row) => total + row.received, 0);
+    const spent = reportRowsSource.reduce((total, row) => total + row.spent, 0);
+    const firstLedgerRow = [...rowsData].sort((first, second) => first.id - second.id)[0];
+    const baseBalance = firstLedgerRow
+        ? firstLedgerRow.balance - firstLedgerRow.received + firstLedgerRow.spent
+        : 0;
+    const beforePeriod = rowsData
+        .filter((row) => sheetDateToIso(row.date) < startDate)
+        .reduce((total, row) => total + row.received - row.spent, 0);
+    const openingBalance = baseBalance + beforePeriod;
+    const closingBalance = openingBalance + received - spent;
     const width = 1600;
     const headerHeight = 250;
     const tableHeaderHeight = 58;
@@ -532,7 +678,7 @@ async function exportDailyImage() {
         { title: 'الرصيد', right: width - 970, width: 150 },
         { title: 'ملاحظات', right: 470, width: 400 },
     ];
-    const reportRows = dailyRows.map((row) => {
+    const reportRows = reportRowsSource.map((row) => {
         const description = displayDescription(row);
         const notes = row.notes || '—';
         return { row, description, notes };
@@ -545,7 +691,7 @@ async function exportDailyImage() {
         item.noteLines = wrapCanvasText(measureContext, item.notes, columns[6].width);
         item.height = Math.max(minimumRowHeight, Math.max(item.descriptionLines.length, item.noteLines.length) * lineHeight + 22);
     });
-    const rowHeightForEmptyState = dailyRows.length ? 0 : minimumRowHeight;
+    const rowHeightForEmptyState = reportRowsSource.length ? 0 : minimumRowHeight;
     const height = headerHeight + tableHeaderHeight + reportRows.reduce((total, item) => total + item.height, rowHeightForEmptyState) + footerHeight;
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -563,10 +709,11 @@ async function exportDailyImage() {
     context.fillRect(width - 12, 0, 12, headerHeight);
     context.fillStyle = '#f8fafc';
     context.font = '800 32px Cairo, Tahoma, Arial';
-    context.fillText('ملخص مصروفات اليوم', width - 52, 49);
+    context.fillText(startDate === endDate ? 'ملخص مصروفات اليوم' : 'ملخص مصروفات الفترة', width - 52, 49);
 
-    const reportDay = new Date(`${date}T12:00:00`);
-    const readableDate = reportDay.toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const readableStartDate = new Date(`${startDate}T12:00:00`).toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+    const readableEndDate = new Date(`${endDate}T12:00:00`).toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+    const readableDate = startDate === endDate ? readableStartDate : `من ${readableStartDate} إلى ${readableEndDate}`;
     context.fillStyle = '#cbd5e1';
     context.font = '600 18px Cairo, Tahoma, Arial';
     context.fillText(readableDate, width - 52, 91);
@@ -576,9 +723,9 @@ async function exportDailyImage() {
     const cardGap = 18;
     const cardRightEdges = [width - 48, width - 48 - cardWidth - cardGap, width - 48 - (cardWidth + cardGap) * 2];
     const cards = [
-        { title: 'إجمالي المستلم اليوم', value: `${formatMoney(received)} ج.م`, color: '#15803d' },
-        { title: 'إجمالي المصروف اليوم', value: `${formatMoney(spent)} ج.م`, color: '#b91c1c' },
-        { title: 'الرصيد', value: `${formatMoney(closingBalance)} ج.م`, color: '#0369a1' },
+        { title: 'إجمالي المستلم في الفترة', value: `${formatMoney(received)} ج.م`, color: '#15803d' },
+        { title: 'إجمالي المصروف في الفترة', value: `${formatMoney(spent)} ج.م`, color: '#b91c1c' },
+        { title: 'الرصيد في نهاية الفترة', value: `${formatMoney(closingBalance)} ج.م`, color: '#0369a1' },
     ];
 
     cards.forEach((card, index) => {
@@ -598,7 +745,7 @@ async function exportDailyImage() {
     context.fillStyle = '#334155';
     columns.forEach((column) => context.fillText(column.title, column.right, tableTop + tableHeaderHeight / 2));
 
-    if (dailyRows.length === 0) {
+    if (reportRowsSource.length === 0) {
         context.textAlign = 'center';
         context.fillStyle = '#64748b';
         context.font = '600 19px Cairo, Tahoma, Arial';
@@ -635,9 +782,9 @@ async function exportDailyImage() {
     const footerY = height - 34;
     context.fillStyle = '#475569';
     context.font = '600 13px Cairo, Tahoma, Arial';
-    context.fillText(`رصيد بداية اليوم: ${formatMoney(openingBalance)} ج.م`, width - 48, footerY);
+    context.fillText(`رصيد بداية الفترة: ${formatMoney(openingBalance)} ج.م`, width - 48, footerY);
     context.textAlign = 'left';
-    context.fillText(new Intl.NumberFormat('en-US').format(dailyRows.length), 48, footerY);
+    context.fillText(new Intl.NumberFormat('en-US').format(reportRowsSource.length), 48, footerY);
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) {
@@ -647,51 +794,188 @@ async function exportDailyImage() {
 
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `daily-ledger-${date}.png`;
+    link.download = `ledger-${startDate}-to-${endDate}.png`;
     link.click();
     URL.revokeObjectURL(link.href);
-    showToast(`اتحفظت صورة يوم ${readableDate}.`);
+    showToast(`اتحفظت صورة التقرير ${readableDate}.`);
+}
+
+function clearLocalSession() {
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    sessionToken = '';
+    currentUser = null;
+}
+
+function showLogin(text = '') {
+    app.hidden = true;
+    lockScreen.hidden = false;
+    loginMessage.textContent = text;
+}
+
+function setAuthMode(mode) {
+    authMode = mode;
+    const isRegister = mode === 'register';
+    const isVerify = mode === 'verify';
+    const verificationField = document.getElementById('verificationField');
+    const emailField = document.getElementById('loginEmail').closest('label');
+    const passwordField = document.getElementById('loginPassword').closest('label');
+    verificationField.hidden = !isVerify;
+    emailField.hidden = isVerify;
+    passwordField.hidden = isVerify;
+    confirmPasswordField.hidden = !isRegister;
+    document.getElementById('verificationCode').required = isVerify;
+    document.getElementById('confirmPassword').required = isRegister;
+    document.getElementById('loginPassword').autocomplete = isRegister ? 'new-password' : 'current-password';
+    document.getElementById('loginEmail').readOnly = isVerify;
+    loginButton.textContent = isVerify ? 'تأكيد الإيميل' : isRegister ? 'إرسال رمز التحقق' : 'تسجيل الدخول';
+    authModeButton.hidden = isVerify;
+    authModeButton.textContent = isRegister ? 'عندي كلمة مرور بالفعل — تسجيل الدخول' : 'أول مرة؟ أنشئ كلمة مرور';
+    loginMessage.textContent = '';
+}
+
+function activateSession(payload) {
+    sessionToken = payload.token || sessionToken;
+    if (!sessionToken) {
+        throw new Error('السيرفر لم يرجع جلسة دخول صالحة.');
+    }
+    currentUser = {
+        email: payload.email,
+        role: payload.role,
+        canWrite: Boolean(payload.canWrite),
+        isOwner: Boolean(payload.isOwner),
+    };
+    if (payload.token) {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token: sessionToken, expiresAt: payload.expiresAt }));
+    }
+    applyLedgerPayload(payload);
+    const roleLabel = currentUser.isOwner ? 'المالك' : currentUser.canWrite ? 'محرر' : 'مشاهد فقط';
+    document.getElementById('currentUser').textContent = `${currentUser.email} · ${roleLabel}`;
+    document.getElementById('manageUsersButton').hidden = !currentUser.isOwner;
+    lockScreen.hidden = true;
+    app.hidden = false;
+    updateConnectionStatus(currentUser.canWrite ? 'متصل بالشيت · صلاحية تسجيل' : 'متصل بالشيت · مشاهدة فقط');
+}
+
+async function restoreSavedSession() {
+    const saved = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!saved) {
+        return;
+    }
+
+    try {
+        const storedSession = JSON.parse(saved);
+        if (!storedSession.token || Number(storedSession.expiresAt) <= Date.now()) {
+            clearLocalSession();
+            return;
+        }
+        sessionToken = storedSession.token;
+        loginMessage.textContent = 'بنستعيد جلسة الدخول...';
+        const payload = await loadSheetData();
+        activateSession(payload);
+    } catch (error) {
+        if (error.code === 'SESSION_EXPIRED' || error.code === 'ACCOUNT_DISABLED' || error.code === 'SHEET_ACCESS_REQUIRED') {
+            clearLocalSession();
+        }
+        loginMessage.textContent = displayApiError(error);
+    }
 }
 
 unlockForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const loginMessage = document.getElementById('loginMessage');
-    const submitButton = unlockForm.querySelector('button[type="submit"]');
-    submitButton.disabled = true;
-    loginMessage.textContent = 'بنتحقق من حساب Google وصلاحية الشيت...';
-
-    try {
-        await loadSheetData();
-        lockScreen.hidden = true;
-        app.hidden = false;
-    } catch (error) {
-        loginMessage.textContent = 'مافيش صلاحية لقراءة الشيت. افتح تسجيل الدخول بحساب Google، ولو الحساب مش مشارك في الشيت اطلب من المالك يضيفه، وبعدها ارجع واضغط متابعة.';
-    } finally {
-        submitButton.disabled = false;
+    const email = authMode === 'verify' ? pendingRegistration?.email : document.getElementById('loginEmail').value.trim();
+    const password = authMode === 'verify' ? pendingRegistration?.password : document.getElementById('loginPassword').value;
+    if (!email || !password) {
+        loginMessage.textContent = 'اكتب الإيميل وكلمة المرور.';
+        return;
     }
-});
-
-document.getElementById('lockButton').addEventListener('click', () => {
-    app.hidden = true;
-    lockScreen.hidden = false;
-});
-
-document.getElementById('refreshButton').addEventListener('click', async () => {
-    if (isSheetConnected) {
-        try {
-            await loadSheetData();
-            showToast('اتحدثت البيانات من Google Sheets.');
-        } catch (error) {
-            document.getElementById('syncStatus').innerHTML = '<span class="status-dot"></span>تعذر الاتصال بالشيت';
-            showToast('ماقدرتش أقرأ الشيت. تأكد من تسجيل الدخول بحساب Google المصرّح.', 'error');
-        }
+    if (authMode === 'register' && password !== document.getElementById('confirmPassword').value) {
+        loginMessage.textContent = 'كلمتا المرور غير متطابقتين.';
         return;
     }
 
-    updateStats();
-    renderTable();
-    document.getElementById('syncStatus').innerHTML = '<span class="status-dot"></span>معاينة التصميم — لا يوجد اتصال بالشيت حاليًا';
-    showToast('تم تحديث بيانات المعاينة.');
+    const action = authMode === 'verify' ? 'verifyRegistration' : authMode;
+    const restoreButton = setButtonBusy(loginButton, true, authMode === 'verify' ? 'جارٍ التحقق...' : authMode === 'register' ? 'جارٍ إرسال الرمز...' : 'جارٍ تسجيل الدخول...');
+    loginMessage.textContent = authMode === 'verify' ? 'بنتحقق من الرمز...' : 'بنتحقق من صلاحية الإيميل على الشيت...';
+    try {
+        let payload;
+        if (authMode === 'verify') {
+            payload = await apiCall({
+                action,
+                email,
+                password,
+                challengeId: pendingRegistration.challengeId,
+                code: document.getElementById('verificationCode').value.trim(),
+            });
+            pendingRegistration = null;
+        } else {
+            payload = await apiCall({ action, email, password });
+        }
+        if (payload.verificationRequired) {
+            pendingRegistration = { email, password, challengeId: payload.challengeId };
+            setAuthMode('verify');
+            loginMessage.textContent = `بعتنا رمز تحقق إلى ${email}. اكتب الرمز خلال 10 دقائق.`;
+            return;
+        }
+        activateSession(payload);
+        showToast('تم تسجيل الدخول والتحقق من صلاحية الشيت.');
+    } catch (error) {
+        loginMessage.textContent = displayApiError(error);
+        if (error.code === 'ACCOUNT_EXISTS' || error.code === 'ACCOUNT_DISABLED') {
+            pendingRegistration = null;
+            setAuthMode('login');
+        }
+    } finally {
+        restoreButton();
+        if (authMode === 'verify') {
+            loginButton.textContent = 'تأكيد الإيميل';
+        }
+    }
+});
+
+document.querySelectorAll('[data-password-target]').forEach((toggle) => {
+    toggle.addEventListener('click', () => {
+        const passwordInput = document.getElementById(toggle.dataset.passwordTarget);
+        const isVisible = passwordInput.type === 'text';
+        passwordInput.type = isVisible ? 'password' : 'text';
+        toggle.textContent = isVisible ? 'إظهار' : 'إخفاء';
+        toggle.setAttribute('aria-label', isVisible ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور');
+        toggle.setAttribute('aria-pressed', String(!isVisible));
+    });
+});
+authModeButton.addEventListener('click', () => {
+    pendingRegistration = null;
+    document.getElementById('verificationCode').value = '';
+    setAuthMode(authMode === 'login' ? 'register' : 'login');
+});
+
+document.getElementById('logoutButton').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const restoreButton = setButtonBusy(button, true, 'جارٍ تسجيل الخروج...');
+    try {
+        if (sessionToken) {
+            await apiCall({ action: 'logout', token: sessionToken });
+        }
+    } catch (error) {
+        showToast('اتقفل الدخول على الجهاز، لكن تعذر تأكيد إنهاء الجلسة على الشيت.', 'error');
+    } finally {
+        clearLocalSession();
+        showLogin('تم تسجيل الخروج.');
+        restoreButton();
+    }
+});
+
+document.getElementById('refreshButton').addEventListener('click', async (event) => {
+    const restoreButton = setButtonBusy(event.currentTarget, true, 'جارٍ التحديث...');
+    try {
+        await loadSheetData();
+        showToast('اتحدثت البيانات من Google Sheets.');
+    } catch (error) {
+        const errorMessage = displayApiError(error);
+        updateConnectionStatus(errorMessage, true);
+        showToast(errorMessage, 'error');
+    } finally {
+        restoreButton();
+    }
 });
 
 document.getElementById('addButton').addEventListener('click', () => {
@@ -700,53 +984,91 @@ document.getElementById('addButton').addEventListener('click', () => {
 });
 document.getElementById('closeDialog').addEventListener('click', () => dialog.close());
 document.getElementById('cancelDialog').addEventListener('click', () => dialog.close());
-document.getElementById('exportButton').addEventListener('click', exportDailyImage);
-document.getElementById('reportDate').addEventListener('change', () => showToast('اختر اليوم ثم اضغط «حفظ صورة اليوم».'));
+document.getElementById('exportButton').addEventListener('click', exportPeriodImage);
+document.getElementById('reportFrom').addEventListener('change', () => showToast('اختر تاريخ النهاية ثم اضغط «حفظ صورة الفترة».'));
+document.getElementById('reportTo').addEventListener('change', () => showToast('اضغط «حفظ صورة الفترة» لإنشاء التقرير.'));
 
 document.getElementById('cancelDelete').addEventListener('click', () => {
     pendingDeleteId = null;
     document.getElementById('deleteDialog').close();
 });
 
-document.getElementById('confirmDelete').addEventListener('click', async () => {
+document.getElementById('confirmDelete').addEventListener('click', async (event) => {
     const item = rowsData.find((row) => row.id === pendingDeleteId);
-    if (item) {
-        if (isSheetConnected) {
-            const deleted = await sendSheetMutation({ action: 'delete', id: item.id });
-            if (deleted) showToast('اتحذفت الحركة من Google Sheets.');
-        } else {
-            deleteTransaction(item);
-        }
+    if (!item) {
+        document.getElementById('deleteDialog').close();
+        return;
     }
-    pendingDeleteId = null;
-    document.getElementById('deleteDialog').close();
+
+    const button = event.currentTarget;
+    const restoreButton = setButtonBusy(button, true, 'جارٍ الحذف...');
+    const deleteMessage = document.getElementById('deleteMessage');
+    try {
+        await sendSheetMutation({ action: 'delete', id: item.id });
+        pendingDeleteId = null;
+        document.getElementById('deleteDialog').close();
+        showToast('اتحذفت الحركة من Google Sheets.');
+    } catch (error) {
+        const errorMessage = displayApiError(error);
+        deleteMessage.textContent = errorMessage;
+        deleteMessage.classList.add('error');
+        showToast(errorMessage, 'error');
+    } finally {
+        restoreButton();
+    }
 });
 
 typeInput.addEventListener('change', () => {
     categoryInput.disabled = typeInput.value === 'received';
 });
+categoryInput.addEventListener('change', () => handleCategorySelectChange(categoryInput));
 
-document.getElementById('searchInput').addEventListener('input', renderTable);
-document.getElementById('filterType').addEventListener('change', renderTable);
+document.getElementById('searchInput').addEventListener('input', () => {
+    currentPage = 1;
+    renderTable();
+});
+document.getElementById('filterType').addEventListener('change', () => {
+    currentPage = 1;
+    renderTable();
+});
+document.getElementById('pageSize').addEventListener('change', (event) => {
+    pageSize = Number(event.currentTarget.value) || 25;
+    currentPage = 1;
+    renderTable();
+});
+document.getElementById('previousPage').addEventListener('click', () => {
+    currentPage = Math.max(1, currentPage - 1);
+    renderTable();
+});
+document.getElementById('nextPage').addEventListener('click', () => {
+    currentPage += 1;
+    renderTable();
+});
 document.getElementById('draftBody').addEventListener('input', updateDraftPreview);
-document.getElementById('draftBody').addEventListener('change', updateDraftPreview);
+document.getElementById('draftBody').addEventListener('change', (event) => {
+    if (event.target.matches('.draft-category')) {
+        handleCategorySelectChange(event.target);
+    }
+    updateDraftPreview();
+});
 document.getElementById('draftBody').addEventListener('click', (event) => {
-    if (event.target.closest('#saveDraftRows')) {
-        saveDraftRows();
+    const button = event.target.closest('.draft-save');
+    if (button) {
+        saveDraftRows(button);
     }
 });
 document.getElementById('txBody').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-action]');
-    if (!button) return;
-
+    if (!button) {
+        return;
+    }
     const item = rowsData.find((row) => row.id === Number(button.dataset.id));
-    if (!item) return;
-
+    if (!item) {
+        return;
+    }
     if (button.dataset.action === 'edit') {
         openDialog(item);
-    }
-
-    if (button.dataset.action === 'delete') {
+    } else if (button.dataset.action === 'delete') {
         requestDelete(item);
     }
 });
@@ -758,6 +1080,7 @@ txForm.addEventListener('submit', async (event) => {
     const notes = document.getElementById('txNotes').value.trim() || '—';
     const date = document.getElementById('txDate').value;
     const isReceived = typeInput.value === 'received';
+    const saveButton = document.getElementById('saveBtn');
 
     if (!Number.isFinite(amount) || amount <= 0 || !description || !date) {
         message.textContent = 'راجع المبلغ والبيان والتاريخ.';
@@ -766,87 +1089,177 @@ txForm.addEventListener('submit', async (event) => {
     }
 
     const editingId = Number(document.getElementById('editingId').value);
-    if (editingId) {
-        const item = rowsData.find((row) => row.id === editingId);
-        if (!item) return;
-
-        if (isSheetConnected) {
-            const saved = await sendSheetMutation({
-                action: 'edit',
-                id: editingId,
-                type: isReceived ? 'received' : 'spent',
-                category: categoryInput.value,
-                date,
-                description,
-                received: isReceived ? amount : 0,
-                spent: isReceived ? 0 : amount,
-                notes,
-            });
-            if (!saved) return;
-            dialog.close();
-            showToast('اتحفظت التعديلات في Google Sheets.');
-            return;
-        }
-
-        editTransaction(item);
-        updateStats();
-        renderTable();
-        dialog.close();
-        showToast('اتعدلت الحركة في معاينة هذا المتصفح.');
-        return;
-    }
-
-    const received = isReceived ? amount : 0;
-    const spent = isReceived ? 0 : amount;
-
-    if (isSheetConnected) {
-        const saved = await sendSheetMutation({
-            action: 'add',
+    const restoreButton = setButtonBusy(saveButton, true, editingId ? 'جارٍ حفظ التعديل...' : 'جارٍ تسجيل الحركة...');
+    message.textContent = 'بنأكد تسجيل الحركة في الشيت...';
+    message.className = 'form-message';
+    try {
+        const mutation = {
+            action: editingId ? 'edit' : 'add',
+            id: editingId || undefined,
             type: isReceived ? 'received' : 'spent',
             category: categoryInput.value,
             date,
             description,
-            received,
-            spent,
+            received: isReceived ? amount : 0,
+            spent: isReceived ? 0 : amount,
             notes,
-        });
-        if (saved) {
-            dialog.close();
-            showToast('اتضافت الحركة إلى Google Sheets.');
-        }
+        };
+        await sendSheetMutation(mutation);
+        dialog.close();
+        showToast(editingId ? 'اتحفظت التعديلات في Google Sheets.' : 'اتضافت الحركة إلى Google Sheets.');
+    } catch (error) {
+        const errorMessage = displayApiError(error);
+        message.textContent = errorMessage;
+        message.className = 'form-message error';
+    } finally {
+        restoreButton();
+    }
+});
+
+async function createCategory() {
+    const input = document.getElementById('newCategoryName');
+    const button = document.getElementById('saveCategory');
+    const categoryMessage = document.getElementById('categoryMessage');
+    const value = input.value.trim();
+    if (!value) {
+        categoryMessage.textContent = 'اكتب اسم التصنيف.';
+        categoryMessage.className = 'form-message error';
         return;
     }
 
-    currentBalance += received - spent;
-    totalReceived += received;
-    totalSpent += spent;
-    totalCount += 1;
-    const id = Math.max(0, ...rowsData.map((row) => row.id)) + 1;
-    rowsData.unshift({
-        id,
-        date: formatDate(date),
-        description,
-        category: isReceived ? '' : categoryInput.value,
-        received,
-        spent,
-        balance: currentBalance,
-        notes,
-    });
+    const restoreButton = setButtonBusy(button, true, 'جارٍ إضافة التصنيف...');
+    try {
+        const payload = await apiCall({ action: 'createCategory', category: value, token: sessionToken });
+        if (!categories.some((item) => item.toLocaleLowerCase('ar') === payload.category.toLocaleLowerCase('ar'))) {
+            categories.push(payload.category);
+        }
+        const selected = new Map();
+        if (categoryDialogTarget) {
+            selected.set(categoryDialogTarget, payload.category);
+        }
+        updateCategorySelects(selected);
+        document.getElementById('categoryDialog').close();
+        showToast(`اتضاف التصنيف «${payload.category}».`);
+    } catch (error) {
+        categoryMessage.textContent = displayApiError(error);
+        categoryMessage.className = 'form-message error';
+    } finally {
+        restoreButton();
+        categoryDialogTarget = null;
+    }
+}
 
-    updateStats();
-    renderTable();
-    dialog.close();
-    showToast('اتضافت الحركة للمعاينة فقط؛ لم تُرسل إلى Google Sheets.');
+document.getElementById('categoryForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    createCategory();
+});
+document.getElementById('closeCategoryDialog').addEventListener('click', () => document.getElementById('categoryDialog').close());
+document.getElementById('cancelCategory').addEventListener('click', () => document.getElementById('categoryDialog').close());
+
+function renderUsers(users) {
+    const body = document.getElementById('usersBody');
+    body.replaceChildren();
+    if (!users.length) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 4;
+        cell.textContent = 'لسه مفيش حسابات مسجلة.';
+        row.append(cell);
+        body.append(row);
+        return;
+    }
+
+    users.forEach((user) => {
+        const row = document.createElement('tr');
+        const emailCell = document.createElement('td');
+        emailCell.textContent = user.email;
+        const statusCell = document.createElement('td');
+        statusCell.textContent = user.status === 'active' ? 'نشط' : 'موقوف';
+        const createdCell = document.createElement('td');
+        createdCell.textContent = user.createdAt ? new Date(user.createdAt).toLocaleDateString('ar-EG') : '—';
+        const actionCell = document.createElement('td');
+        const isOwner = user.email.toLowerCase() === currentUser.email.toLowerCase();
+        if (isOwner) {
+            actionCell.textContent = 'المالك';
+        } else {
+            const button = document.createElement('button');
+            button.className = user.status === 'active' ? 'table-action delete' : 'table-action';
+            button.type = 'button';
+            button.dataset.email = user.email;
+            button.dataset.status = user.status === 'active' ? 'disabled' : 'active';
+            button.textContent = user.status === 'active' ? 'حذف المستخدم' : 'إعادة التفعيل';
+            actionCell.append(button);
+        }
+        row.append(emailCell, statusCell, createdCell, actionCell);
+        body.append(row);
+    });
+}
+
+async function loadUsers() {
+    const messageElement = document.getElementById('usersMessage');
+    messageElement.textContent = '';
+    try {
+        const payload = await apiCall({ action: 'listUsers', token: sessionToken });
+        renderUsers(payload.users || []);
+    } catch (error) {
+        messageElement.textContent = displayApiError(error);
+        messageElement.className = 'form-message error';
+    }
+}
+
+document.getElementById('manageUsersButton').addEventListener('click', async () => {
+    document.getElementById('usersDialog').showModal();
+    await loadUsers();
+});
+document.getElementById('closeUsersDialog').addEventListener('click', () => document.getElementById('usersDialog').close());
+document.getElementById('usersBody').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-email]');
+    if (!button) {
+        return;
+    }
+    pendingUserAction = { email: button.dataset.email, status: button.dataset.status };
+    const deleting = pendingUserAction.status === 'disabled';
+    document.getElementById('userActionTitle').textContent = deleting ? 'حذف المستخدم؟' : 'إعادة تفعيل المستخدم؟';
+    document.getElementById('userActionMessage').textContent = deleting
+        ? `هيتوقف دخول ${pendingUserAction.email} للداشبورد وتُنهى جلساته الحالية. مشاركة الشيت نفسها لن تتغير.`
+        : `هيرجع ${pendingUserAction.email} يقدر يسجل الدخول إذا كانت مشاركته على الشيت ما زالت موجودة.`;
+    document.getElementById('confirmUserAction').textContent = deleting ? 'حذف المستخدم' : 'إعادة التفعيل';
+    document.getElementById('confirmUserAction').classList.toggle('btn-danger', deleting);
+    document.getElementById('confirmUserAction').classList.toggle('btn-green', !deleting);
+    document.getElementById('userActionDialog').showModal();
+});
+document.getElementById('cancelUserAction').addEventListener('click', () => {
+    pendingUserAction = null;
+    document.getElementById('userActionDialog').close();
+});
+document.getElementById('confirmUserAction').addEventListener('click', async (event) => {
+    if (!pendingUserAction) {
+        return;
+    }
+    const button = event.currentTarget;
+    const restoreButton = setButtonBusy(button, true, 'جارٍ التحديث...');
+    try {
+        const payload = await apiCall({
+            action: 'setUserStatus',
+            email: pendingUserAction.email,
+            status: pendingUserAction.status,
+            token: sessionToken,
+        });
+        renderUsers(payload.users || []);
+        document.getElementById('userActionDialog').close();
+        showToast(pendingUserAction.status === 'disabled' ? 'اتوقف حساب المستخدم.' : 'اتفعّل حساب المستخدم.');
+        pendingUserAction = null;
+    } catch (error) {
+        document.getElementById('userActionMessage').textContent = displayApiError(error);
+    } finally {
+        restoreButton();
+    }
 });
 
 setToday();
+updateCategorySelects();
 updateStats();
 renderTable();
 addDraftRow();
-if (isSheetConnected) {
-    loadSheetData().catch(() => {
-        document.getElementById('syncStatus').innerHTML = '<span class="status-dot"></span>تعذر الاتصال بالشيت';
-        document.getElementById('footerStatus').innerHTML = '<i></i> فشل الاتصال بالشيت';
-        showToast('ماقدرتش أتصل بالشيت. تأكد من تسجيل الدخول بحساب Google المصرّح.', 'error');
-    });
-}
+setAuthMode('login');
+restoreSavedSession();

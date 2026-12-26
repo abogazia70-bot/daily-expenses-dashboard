@@ -9,17 +9,24 @@
 </head>
 <body>
   <section id="lockScreen" class="lock-screen" aria-labelledby="lockTitle">
-    <form id="unlockForm" class="lock-card">
+    <form id="unlockForm" class="lock-card" novalidate>
       <div class="lock-mark" aria-hidden="true">▣</div>
       <p class="lock-eyebrow">دفتر العُهد والمصاريف</p>
-      <h1 id="lockTitle">دخول الداش بورد</h1>
-      <p class="lock-description">استخدم حساب Google المصرّح له بفتح الشيت</p>
-      <a id="googleAuthLink" class="btn btn-primary lock-submit" href="#" target="_blank" rel="noopener">تسجيل الدخول بحساب Google <span aria-hidden="true">↗</span></a>
-      <button class="btn btn-ghost lock-check" type="submit">متابعة بعد تسجيل الدخول</button>
+      <h1 id="lockTitle">دخول الداشبورد</h1>
+      <p class="lock-description">استخدم نفس الإيميل المضاف في صلاحيات الشيت</p>
+      <label class="field login-field"><span>الإيميل</span><input id="loginEmail" type="email" autocomplete="username" inputmode="email" placeholder="name@example.com" required></label>
+      <label class="field login-field"><span>كلمة المرور</span><div class="password-input-wrap"><input id="loginPassword" type="password" autocomplete="current-password" minlength="8" placeholder="8 أحرف على الأقل" required><button class="password-toggle" type="button" data-password-target="loginPassword" aria-label="إظهار كلمة المرور" aria-pressed="false">إظهار</button></div></label>
+      <label id="confirmPasswordField" class="field login-field" hidden><span>تأكيد كلمة المرور</span><div class="password-input-wrap"><input id="confirmPassword" type="password" autocomplete="new-password" minlength="8" placeholder="اكتب كلمة المرور مرة أخرى"><button class="password-toggle" type="button" data-password-target="confirmPassword" aria-label="إظهار كلمة المرور" aria-pressed="false">إظهار</button></div></label>
+      <label id="verificationField" class="field login-field" hidden><span>رمز التحقق المرسل إلى الإيميل</span><input id="verificationCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 أرقام"></label>
+      <button id="loginButton" class="btn btn-primary lock-submit" type="submit">تسجيل الدخول</button>
+      <button id="authModeButton" class="auth-mode-button" type="button">أول مرة؟ أنشئ كلمة مرور</button>
       <p id="loginMessage" class="login-message" role="status" aria-live="polite"></p>
-      <p class="preview-note">لو الحساب مش واخد صلاحية على الشيت، اطلب من المالك يشاركه معاك. Google هو اللي بيتحقق من حسابك؛ مفيش باسورد منفصل للداشبورد.</p>
+      <p class="preview-note">لازم يكون الإيميل مضافًا للشيت. صلاحية Viewer تسمح بالمشاهدة فقط، وEditor تسمح بتسجيل الحركات.</p>
     </form>
   </section>
+
+  <iframe id="apiBridge" name="apiBridge" title="اتصال آمن" hidden></iframe>
+  <form id="apiBridgeForm" method="post" target="apiBridge" hidden></form>
 
   <main id="app" class="container" hidden>
     <header class="top-bar">
@@ -31,9 +38,11 @@
         </div>
       </div>
       <div class="actions">
+        <span id="currentUser" class="current-user"></span>
+        <button id="manageUsersButton" class="btn btn-ghost" type="button" hidden>المستخدمون</button>
         <button id="addButton" class="btn btn-primary" type="button"><span aria-hidden="true">＋</span> إدخال حركات</button>
         <button id="refreshButton" class="btn btn-ghost" type="button"><span aria-hidden="true">↻</span> تحديث</button>
-        <button id="lockButton" class="btn btn-ghost" type="button"><span aria-hidden="true">⌑</span> قفل</button>
+        <button id="logoutButton" class="btn btn-ghost" type="button">تسجيل خروج</button>
       </div>
     </header>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -55,7 +64,7 @@
       <div class="filters">
         <label class="search-field"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="ابحث بأي كلمة: البيان، الملاحظات، المبلغ..." aria-label="ابحث في كل تفاصيل الحركات"></label>
         <label class="filter-select"><span class="sr-only">تصفية حسب النوع</span><select id="filterType"><option value="all">كل الحركات</option><option value="spent">المصروفات فقط</option><option value="received">الاستلام فقط</option></select></label>
-        <div class="daily-export"><label for="reportDate">صورة يوم</label><input id="reportDate" type="date"><button id="exportButton" class="btn btn-ghost" type="button"><span aria-hidden="true">▧</span> حفظ صورة اليوم</button></div>
+        <div class="daily-export"><label for="reportFrom">التقرير من</label><input id="reportFrom" type="date"><label for="reportTo">إلى</label><input id="reportTo" type="date"><button id="exportButton" class="btn btn-ghost" type="button"><span aria-hidden="true">▧</span> حفظ صورة الفترة</button></div>
       </div>
       <div class="table-wrap">
         <table>
@@ -64,6 +73,10 @@
         </table>
         <div id="emptyState" class="empty-state" hidden>مفيش حركات مطابقة للبحث.</div>
       </div>
+      <nav class="pagination" aria-label="صفحات سجل الحركات">
+        <label class="page-size-label" for="pageSize">الحركات في الصفحة<select id="pageSize"><option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option></select></label>
+        <div class="pagination-controls"><button id="previousPage" class="btn btn-ghost" type="button">السابق</button><span id="pageStatus" aria-live="polite">صفحة 1 من 1</span><button id="nextPage" class="btn btn-ghost" type="button">التالي</button></div>
+      </nav>
       <footer class="table-footer"><span>التعديلات تُحفظ مباشرةً في الشيت</span><span id="footerStatus" class="footer-status"><i></i> جارٍ الاتصال بالشيت...</span></footer>
     </section>
   </main>
@@ -74,7 +87,7 @@
       <input id="editingId" type="hidden">
       <div class="form-grid">
         <label class="field"><span>نوع الحركة</span><select id="txType"><option value="spent">مصروف (خصم)</option><option value="received">استلام عهدة (إضافة)</option></select></label>
-        <label class="field"><span>التصنيف</span><select id="txCat"><option value="مواصلات">مواصلات</option><option value="تصوير">تصوير</option><option value="شهادات ورسوم">شهادات ورسوم</option><option value="أخرى">أخرى</option></select></label>
+        <label class="field"><span>التصنيف</span><select id="txCat"></select></label>
         <label class="field"><span>المبلغ</span><span class="input-wrap"><input id="txAmount" type="number" min="0.01" step="0.01" placeholder="٠٫٠٠" required><span>ج.م</span></span></label>
         <label class="field"><span>البيان</span><input id="txDesc" type="text" placeholder="مثال: الموقف الجديد" required></label>
         <label class="field"><span>ملاحظات <small>(اختياري)</small></span><input id="txNotes" type="text" placeholder="اكتب ملاحظة"></label>
@@ -93,6 +106,34 @@
       <p id="deleteMessage">هتتحذف الحركة المحددة من اليومية.</p>
       <div class="dialog-actions"><button id="cancelDelete" class="btn btn-ghost" type="button">رجوع</button><button id="confirmDelete" class="btn btn-danger" type="button">حذف الحركة</button></div>
     </div>
+  </dialog>
+
+  <dialog id="categoryDialog" class="transaction-dialog delete-dialog" aria-labelledby="categoryTitle">
+    <form id="categoryForm" class="dialog-card">
+      <div class="dialog-heading"><div><span class="section-kicker">التصنيفات</span><h2 id="categoryTitle">إضافة تصنيف جديد</h2></div><button id="closeCategoryDialog" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
+      <label class="field"><span>اسم التصنيف</span><input id="newCategoryName" type="text" maxlength="40" required placeholder="مثال: صيانة"></label>
+      <p id="categoryMessage" class="form-message" role="status" aria-live="polite"></p>
+      <div class="dialog-actions"><button id="cancelCategory" class="btn btn-ghost" type="button">إلغاء</button><button id="saveCategory" class="btn btn-green" type="submit">إضافة التصنيف</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="usersDialog" class="transaction-dialog" aria-labelledby="usersTitle">
+    <section class="dialog-card">
+      <div class="dialog-heading"><div><span class="section-kicker">المالك فقط</span><h2 id="usersTitle">إدارة المستخدمين</h2></div><button id="closeUsersDialog" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
+      <p class="users-help">دخول المستخدم مرتبط بإيميله وصلاحيته الحالية على الشيت. تعطيل الحساب يمنع دخوله حتى لو ظلّت مشاركته موجودة.</p>
+      <div class="users-table-wrap"><table class="users-table"><thead><tr><th>الإيميل</th><th>الحالة</th><th>تاريخ التسجيل</th><th>إجراء</th></tr></thead><tbody id="usersBody"></tbody></table></div>
+      <p id="usersMessage" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+  </dialog>
+
+  <dialog id="userActionDialog" class="transaction-dialog delete-dialog" aria-labelledby="userActionTitle">
+    <section class="dialog-card delete-card">
+      <div class="delete-icon" aria-hidden="true">!</div>
+      <span class="section-kicker">إدارة الحسابات</span>
+      <h2 id="userActionTitle">تأكيد الإجراء</h2>
+      <p id="userActionMessage"></p>
+      <div class="dialog-actions"><button id="cancelUserAction" class="btn btn-ghost" type="button">رجوع</button><button id="confirmUserAction" class="btn btn-danger" type="button">تأكيد</button></div>
+    </section>
   </dialog>
 
   <script src="./config.js"></script>
