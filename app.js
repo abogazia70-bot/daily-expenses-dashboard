@@ -522,6 +522,7 @@ async function saveAllDraftRows(saveButton) {
         if (!document.querySelector('#draftBody tr[data-draft-id]')) addDraftRow();
         batchMessage.textContent = `اتحفظت كل الحركات (${savedCount})، والسطر جاهز للتسجيل التالي.`;
         showToast(`اتحفظت ${savedCount} حركة في Google Sheets.`);
+        document.getElementById('dailyEntryDialog').close();
     } catch (error) {
         const errorMessage = displayApiError(error);
         batchMessage.textContent = savedCount
