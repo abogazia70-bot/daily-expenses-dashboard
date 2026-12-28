@@ -424,7 +424,10 @@ function readDraftRows() {
 
 function updateDraftPreview() {
     const drafts = readDraftRows();
-    let expectedBalance = currentBalance;
+    const date = document.getElementById('dailyEntryDate').value;
+    const carryoverBalance = balanceBeforeDate(date);
+    let expectedBalance = balanceThroughDate(date);
+    document.getElementById('dailyCarryoverAmount').textContent = `${formatMoney(carryoverBalance)} ج.م`;
 
 
     drafts.forEach((draft) => {
@@ -633,6 +636,27 @@ function sheetDateToIso(value) {
     return match ? `${match[3]}-${match[2]}-${match[1]}` : String(value || '');
 }
 
+function ledgerBaseBalance() {
+    const firstLedgerRow = [...rowsData].sort((first, second) => first.id - second.id)[0];
+    return firstLedgerRow
+        ? firstLedgerRow.balance - firstLedgerRow.received + firstLedgerRow.spent
+        : 0;
+}
+
+function balanceBeforeDate(date) {
+    if (!date) return currentBalance;
+    return ledgerBaseBalance() + rowsData
+        .filter((row) => sheetDateToIso(row.date) < date)
+        .reduce((total, row) => total + row.received - row.spent, 0);
+}
+
+function balanceThroughDate(date) {
+    if (!date) return currentBalance;
+    return ledgerBaseBalance() + rowsData
+        .filter((row) => sheetDateToIso(row.date) <= date)
+        .reduce((total, row) => total + row.received - row.spent, 0);
+}
+
 function getPeriodRows(startDate, endDate) {
     return rowsData
         .filter((row) => {
@@ -713,14 +737,10 @@ async function renderPeriodImage(startDate, endDate) {
     const reportRowsSource = getPeriodRows(startDate, endDate);
     const received = reportRowsSource.reduce((total, row) => total + row.received, 0);
     const spent = reportRowsSource.reduce((total, row) => total + row.spent, 0);
-    const firstLedgerRow = [...rowsData].sort((first, second) => first.id - second.id)[0];
-    const baseBalance = firstLedgerRow
-        ? firstLedgerRow.balance - firstLedgerRow.received + firstLedgerRow.spent
-        : 0;
     const beforePeriod = rowsData
         .filter((row) => sheetDateToIso(row.date) < startDate)
         .reduce((total, row) => total + row.received - row.spent, 0);
-    const openingBalance = baseBalance + beforePeriod;
+    const openingBalance = ledgerBaseBalance() + beforePeriod;
     const closingBalance = openingBalance + received - spent;
     const width = 1600;
     const headerHeight = 250;
@@ -1079,6 +1099,7 @@ document.getElementById('dayEntryMode').addEventListener('click', () => {
     document.getElementById('entryModeDialog').close();
     document.getElementById('dailyEntryDate').value = lastEntryDate();
     if (!document.querySelector('#draftBody tr[data-draft-id]')) addDraftRow();
+    updateDraftPreview();
     document.getElementById('dailyEntryDialog').showModal();
     window.setTimeout(() => document.querySelector('#draftBody .draft-description')?.focus(), 0);
 });

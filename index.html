@@ -104,10 +104,11 @@
   <dialog id="dailyEntryDialog" class="transaction-dialog daily-entry-dialog" aria-labelledby="dailyEntryTitle">
     <section class="dialog-card">
       <div class="dialog-heading"><div><span class="section-kicker">دفتر اليومية</span><h2 id="dailyEntryTitle">تسجيل حركات يوم كامل</h2></div><button id="closeDailyEntry" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
-      <div class="daily-entry-toolbar"><label class="field"><span>تاريخ كل الحركات</span><input id="dailyEntryDate" type="date" required></label><div class="daily-entry-actions"><button id="addDailyRow" class="btn btn-ghost" type="button"><span aria-hidden="true">＋</span> إضافة سطر</button><button id="saveAllDailyRows" class="btn btn-green" type="button">حفظ كل الحركات</button></div></div>
+      <div class="daily-entry-toolbar"><label class="field"><span>تاريخ كل الحركات</span><input id="dailyEntryDate" type="date" required></label><div class="daily-carryover" aria-live="polite"><span>الرصيد المتبقي قبل اليوم</span><strong id="dailyCarryoverAmount">—</strong></div></div>
       <div class="draft-table-wrap"><table class="draft-table"><thead><tr><th>نوع الحركة</th><th>التصنيف</th><th>البيان</th><th>المبلغ</th><th>ملاحظات</th><th>الرصيد المتوقع</th><th>حفظ</th></tr></thead><tbody id="draftBody"></tbody></table></div>
+      <div class="daily-add-row-wrap"><button id="addDailyRow" class="btn btn-ghost" type="button"><span aria-hidden="true">＋</span> إضافة</button></div>
       <p id="batchMessage" class="batch-message" role="status" aria-live="polite"></p>
-      <div class="dialog-actions"><button id="cancelDailyEntry" class="btn btn-ghost" type="button">إغلاق</button></div>
+      <div class="dialog-actions"><button id="cancelDailyEntry" class="btn btn-ghost" type="button">إغلاق</button><button id="saveAllDailyRows" class="btn btn-green" type="button">حفظ الكل</button></div>
     </section>
   </dialog>
 
@@ -158,6 +159,6 @@
   </dialog>
 
   <script src="./config.js"></script>
-  <script src="./app.js?v=entry-day-modal-4"></script>
+  <script src="./app.js?v=entry-day-modal-5"></script>
 </body>
 </html>
