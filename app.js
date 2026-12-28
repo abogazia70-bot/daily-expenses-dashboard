@@ -317,8 +317,6 @@ function updateStats() {
     balanceElement.innerHTML = `${formatMoney(currentBalance)} <small>ج.م</small>`;
     balanceElement.classList.toggle('green', currentBalance >= 0);
     balanceElement.classList.toggle('red', currentBalance < 0);
-    const reportStartDate = document.getElementById('reportFrom').value || todayISO();
-    document.getElementById('statOpeningBalance').innerHTML = `${formatMoney(balanceBeforeDate(reportStartDate))} <small>ج.م</small>`;
     document.getElementById('statReceived').innerHTML = `${formatMoney(totalReceived)} <small>ج.م</small>`;
     document.getElementById('statSpent').innerHTML = `${formatMoney(totalSpent)} <small>ج.م</small>`;
     document.getElementById('statCount').textContent = new Intl.NumberFormat('ar-EG').format(totalCount);
@@ -739,11 +737,6 @@ async function renderPeriodImage(startDate, endDate) {
     const reportRowsSource = getPeriodRows(startDate, endDate);
     const received = reportRowsSource.reduce((total, row) => total + row.received, 0);
     const spent = reportRowsSource.reduce((total, row) => total + row.spent, 0);
-    const beforePeriod = rowsData
-        .filter((row) => sheetDateToIso(row.date) < startDate)
-        .reduce((total, row) => total + row.received - row.spent, 0);
-    const openingBalance = ledgerBaseBalance() + beforePeriod;
-    const closingBalance = openingBalance + received - spent;
     const width = 1600;
     const headerHeight = 250;
     const tableHeaderHeight = 58;
@@ -807,12 +800,11 @@ async function renderPeriodImage(startDate, endDate) {
     const cardTop = 130;
     const cardWidth = 350;
     const cardGap = 18;
-    const cardRightEdges = [width - 48, width - 48 - cardWidth - cardGap, width - 48 - (cardWidth + cardGap) * 2];
+    const cardRightEdges = Array.from({ length: 3 }, (_, index) => width - 48 - (cardWidth + cardGap) * index);
     const cards = [
         { title: 'إجمالي المستلم في الفترة', value: `${formatMoney(received)} ج.م`, color: '#15803d' },
         { title: 'إجمالي المصروف في الفترة', value: `${formatMoney(spent)} ج.م`, color: '#b91c1c' },
-        { title: 'الرصيد في نهاية الفترة', value: `${formatMoney(closingBalance)} ج.م`, color: '#0369a1' },
-        { title: 'رصيد بداية الفترة', value: `${formatMoney(openingBalance)} ج.م`, color: '#7c3aed' },
+        { title: 'الرصيد الحالي', value: `${formatMoney(currentBalance)} ج.م`, color: '#0e7490' },
     ];
 
     cards.forEach((card, index) => {
@@ -869,7 +861,6 @@ async function renderPeriodImage(startDate, endDate) {
     const footerY = height - 34;
     context.fillStyle = '#475569';
     context.font = '600 13px Cairo, Tahoma, Arial';
-    context.fillText(`رصيد بداية الفترة: ${formatMoney(openingBalance)} ج.م`, width - 48, footerY);
     context.textAlign = 'left';
     context.fillText(new Intl.NumberFormat('en-US').format(reportRowsSource.length), 48, footerY);
 
