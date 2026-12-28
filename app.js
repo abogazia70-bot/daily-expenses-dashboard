@@ -870,13 +870,13 @@ async function renderPeriodImage(startDate, endDate) {
     context.textAlign = 'left';
     context.fillText(new Intl.NumberFormat('en-US').format(reportRowsSource.length), 48, footerY);
 
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) {
         showToast('ماقدرتش أجهز الصورة، حاول تاني.', 'error');
         return;
     }
 
-    pendingReportImage = { blob, filename: `ledger-${startDate}-to-${endDate}.png` };
+    pendingReportImage = { blob, filename: `ledger-${startDate}-to-${endDate}.jpg` };
     const preview = document.getElementById('reportImagePreview');
     if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
     preview.dataset.objectUrl = URL.createObjectURL(blob);
