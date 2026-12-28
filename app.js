@@ -317,6 +317,8 @@ function updateStats() {
     balanceElement.innerHTML = `${formatMoney(currentBalance)} <small>ج.م</small>`;
     balanceElement.classList.toggle('green', currentBalance >= 0);
     balanceElement.classList.toggle('red', currentBalance < 0);
+    const reportStartDate = document.getElementById('reportFrom').value || todayISO();
+    document.getElementById('statOpeningBalance').innerHTML = `${formatMoney(balanceBeforeDate(reportStartDate))} <small>ج.م</small>`;
     document.getElementById('statReceived').innerHTML = `${formatMoney(totalReceived)} <small>ج.م</small>`;
     document.getElementById('statSpent').innerHTML = `${formatMoney(totalSpent)} <small>ج.م</small>`;
     document.getElementById('statCount').textContent = new Intl.NumberFormat('ar-EG').format(totalCount);
@@ -810,6 +812,7 @@ async function renderPeriodImage(startDate, endDate) {
         { title: 'إجمالي المستلم في الفترة', value: `${formatMoney(received)} ج.م`, color: '#15803d' },
         { title: 'إجمالي المصروف في الفترة', value: `${formatMoney(spent)} ج.م`, color: '#b91c1c' },
         { title: 'الرصيد في نهاية الفترة', value: `${formatMoney(closingBalance)} ج.م`, color: '#0369a1' },
+        { title: 'رصيد بداية الفترة', value: `${formatMoney(openingBalance)} ج.م`, color: '#7c3aed' },
     ];
 
     cards.forEach((card, index) => {
@@ -1116,7 +1119,10 @@ document.getElementById('exportButton').addEventListener('click', exportPeriodIm
 document.getElementById('downloadReportImage').addEventListener('click', downloadPendingReportImage);
 document.getElementById('closeImagePreview').addEventListener('click', () => document.getElementById('imagePreviewDialog').close());
 document.getElementById('cancelImageDownload').addEventListener('click', () => document.getElementById('imagePreviewDialog').close());
-document.getElementById('reportFrom').addEventListener('change', () => showToast('اختر تاريخ النهاية ثم اضغط «حفظ صورة الفترة».'));
+document.getElementById('reportFrom').addEventListener('change', () => {
+    updateStats();
+    showToast('اختر تاريخ النهاية ثم اضغط «حفظ صورة الفترة».');
+});
 document.getElementById('reportTo').addEventListener('change', () => showToast('اضغط «حفظ صورة الفترة» لإنشاء التقرير.'));
 
 document.getElementById('cancelDelete').addEventListener('click', () => {
