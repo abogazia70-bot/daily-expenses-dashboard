@@ -438,6 +438,7 @@ function updateDraftPreview() {
         draft.element.querySelector('.draft-category').disabled = draft.type === 'received';
         draft.element.querySelector('.draft-save').disabled = !isValid;
     });
+    document.getElementById('saveAllDailyRows').disabled = !drafts.some((draft) => Number.isFinite(draft.amount) && draft.amount > 0 && Boolean(draft.date) && Boolean(draft.description));
 
 }
 
@@ -464,18 +465,68 @@ async function saveDraftRows(saveButton) {
             spent: draft.type === 'spent' ? draft.amount : 0,
             notes: draft.notes,
         });
-        draft.element.querySelector('.draft-type').value = 'spent';
-        draft.element.querySelector('.draft-category').value = 'مواصلات';
         rememberEntryDate(draft.date);
-        draft.element.querySelector('.draft-description').value = '';
-        draft.element.querySelector('.draft-amount').value = '';
-        draft.element.querySelector('.draft-notes').value = '';
-        batchMessage.textContent = 'اتحفظت الحركة في الشيت. السطر جاهز للحركة التالية.';
+        draft.element.remove();
+        addDraftRow();
+        batchMessage.textContent = 'اتحفظت الحركة. أضفت لك سطر جديد للحركة التالية.';
         showToast('اتحفظت الحركة في Google Sheets.');
-        draft.element.querySelector('.draft-description').focus();
     } catch (error) {
         const errorMessage = displayApiError(error);
         batchMessage.textContent = errorMessage;
+        showToast(errorMessage, 'error');
+    } finally {
+        restoreButton();
+        updateDraftPreview();
+    }
+}
+
+async function saveAllDraftRows(saveButton) {
+    const drafts = readDraftRows();
+    const batchMessage = document.getElementById('batchMessage');
+    const occupied = drafts.filter((draft) => {
+        const hasDescription = Boolean(draft.description);
+        const hasAmountText = Boolean(draft.element.querySelector('.draft-amount').value.trim());
+        const hasNotes = Boolean(draft.element.querySelector('.draft-notes').value.trim());
+        return hasDescription || hasAmountText || hasNotes;
+    });
+    const incomplete = occupied.find((draft) => !draft.date || !draft.description || !Number.isFinite(draft.amount) || draft.amount <= 0);
+    if (incomplete) {
+        batchMessage.textContent = 'كمّل التاريخ والبيان والمبلغ في كل سطر مستخدم قبل حفظ الكل.';
+        incomplete.element.querySelector(!incomplete.description ? '.draft-description' : '.draft-amount').focus();
+        return;
+    }
+    if (!occupied.length) {
+        batchMessage.textContent = 'أضف بيانات حركة واحدة على الأقل قبل حفظ الكل.';
+        return;
+    }
+
+    const restoreButton = setButtonBusy(saveButton, true, 'جارٍ حفظ الكل...');
+    batchMessage.textContent = `جارٍ حفظ ${occupied.length} حركة...`;
+    let savedCount = 0;
+    try {
+        for (const draft of occupied) {
+            await sendSheetMutation({
+                action: 'add',
+                type: draft.type,
+                category: draft.category,
+                date: draft.date,
+                description: draft.description,
+                received: draft.type === 'received' ? draft.amount : 0,
+                spent: draft.type === 'spent' ? draft.amount : 0,
+                notes: draft.notes,
+            });
+            rememberEntryDate(draft.date);
+            draft.element.remove();
+            savedCount += 1;
+        }
+        if (!document.querySelector('#draftBody tr[data-draft-id]')) addDraftRow();
+        batchMessage.textContent = `اتحفظت كل الحركات (${savedCount})، والسطر جاهز للتسجيل التالي.`;
+        showToast(`اتحفظت ${savedCount} حركة في Google Sheets.`);
+    } catch (error) {
+        const errorMessage = displayApiError(error);
+        batchMessage.textContent = savedCount
+            ? `اتحفظت ${savedCount} حركة، ووقفت عند خطأ: ${errorMessage}`
+            : errorMessage;
         showToast(errorMessage, 'error');
     } finally {
         restoreButton();
@@ -1035,6 +1086,7 @@ document.getElementById('cancelEntryMode').addEventListener('click', () => docum
 document.getElementById('closeDailyEntry').addEventListener('click', () => document.getElementById('dailyEntryDialog').close());
 document.getElementById('cancelDailyEntry').addEventListener('click', () => document.getElementById('dailyEntryDialog').close());
 document.getElementById('addDailyRow').addEventListener('click', addDraftRow);
+document.getElementById('saveAllDailyRows').addEventListener('click', (event) => saveAllDraftRows(event.currentTarget));
 document.getElementById('dailyEntryDate').addEventListener('change', updateDraftPreview);
 document.getElementById('closeDialog').addEventListener('click', () => dialog.close());
 document.getElementById('cancelDialog').addEventListener('click', () => dialog.close());
