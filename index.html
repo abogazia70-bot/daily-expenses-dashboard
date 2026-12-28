@@ -38,11 +38,11 @@
         </div>
       </div>
       <div class="actions">
-        <span id="currentUser" class="current-user"></span>
-        <button id="manageUsersButton" class="btn btn-ghost" type="button" hidden>المستخدمون</button>
         <button id="addButton" class="btn btn-primary" type="button"><span aria-hidden="true">＋</span> إدخال حركات</button>
         <button id="refreshButton" class="btn btn-ghost" type="button"><span aria-hidden="true">↻</span> تحديث</button>
+        <button id="manageUsersButton" class="btn btn-ghost" type="button" hidden>المستخدمون</button>
         <button id="logoutButton" class="btn btn-ghost" type="button">تسجيل خروج</button>
+        <span id="currentUser" class="current-user"></span>
       </div>
     </header>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -56,11 +56,6 @@
 
     <section class="panel ledger-panel" aria-labelledby="ledgerHeading">
       <div class="section-heading ledger-heading"><div><span class="section-kicker">اليومية</span><h2 id="ledgerHeading">سجل الحركات</h2></div><span id="resultCount" class="count-badge">0</span></div>
-      <section id="batchPanel" class="batch-entry" aria-labelledby="batchHeading">
-        <div class="batch-heading"><h3 id="batchHeading">إضافة حركة سريعة</h3></div>
-        <div class="draft-table-wrap"><table class="draft-table"><thead><tr><th>نوع الحركة</th><th>التصنيف</th><th>التاريخ</th><th>البيان</th><th>المبلغ</th><th>ملاحظات</th><th>الرصيد المتوقع</th><th>حفظ</th></tr></thead><tbody id="draftBody"></tbody></table></div>
-        <p id="batchMessage" class="batch-message" role="status" aria-live="polite"></p>
-      </section>
       <div class="filters">
         <label class="search-field"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="ابحث بأي كلمة: البيان، الملاحظات، المبلغ..." aria-label="ابحث في كل تفاصيل الحركات"></label>
         <label class="filter-select"><span class="sr-only">تصفية حسب النوع</span><select id="filterType"><option value="all">كل الحركات</option><option value="spent">المصروفات فقط</option><option value="received">الاستلام فقط</option></select></label>
@@ -96,6 +91,24 @@
       <p id="formMsg" class="form-message" role="status" aria-live="polite"></p>
       <div class="dialog-actions"><button id="cancelDialog" class="btn btn-ghost" type="button">إلغاء</button><button id="saveBtn" class="btn btn-green" type="submit"><span aria-hidden="true">✓</span> حفظ الحركة</button></div>
     </form>
+  </dialog>
+
+  <dialog id="entryModeDialog" class="transaction-dialog entry-mode-dialog" aria-labelledby="entryModeTitle">
+    <section class="dialog-card">
+      <div class="dialog-heading"><div><span class="section-kicker">إدخال جديد</span><h2 id="entryModeTitle">هتسجل إيه؟</h2></div><button id="closeEntryMode" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
+      <div class="entry-mode-options"><button id="singleEntryMode" class="entry-mode-option" type="button"><strong>حركة واحدة</strong><span>سجّل مصروف أو استلام بسرعة</span></button><button id="dayEntryMode" class="entry-mode-option" type="button"><strong>حركات يوم كامل</strong><span>اختار تاريخ واحد وأضف حركات اليوم</span></button></div>
+      <div class="dialog-actions"><button id="cancelEntryMode" class="btn btn-ghost" type="button">إلغاء</button></div>
+    </section>
+  </dialog>
+
+  <dialog id="dailyEntryDialog" class="transaction-dialog daily-entry-dialog" aria-labelledby="dailyEntryTitle">
+    <section class="dialog-card">
+      <div class="dialog-heading"><div><span class="section-kicker">دفتر اليومية</span><h2 id="dailyEntryTitle">تسجيل حركات يوم كامل</h2></div><button id="closeDailyEntry" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
+      <div class="daily-entry-toolbar"><label class="field"><span>تاريخ كل الحركات</span><input id="dailyEntryDate" type="date" required></label><button id="addDailyRow" class="btn btn-primary" type="button"><span aria-hidden="true">＋</span> إضافة حركة</button></div>
+      <div class="draft-table-wrap"><table class="draft-table"><thead><tr><th>نوع الحركة</th><th>التصنيف</th><th>البيان</th><th>المبلغ</th><th>ملاحظات</th><th>الرصيد المتوقع</th><th>حفظ</th></tr></thead><tbody id="draftBody"></tbody></table></div>
+      <p id="batchMessage" class="batch-message" role="status" aria-live="polite"></p>
+      <div class="dialog-actions"><button id="cancelDailyEntry" class="btn btn-ghost" type="button">إغلاق</button></div>
+    </section>
   </dialog>
 
   <dialog id="deleteDialog" class="transaction-dialog delete-dialog" aria-labelledby="deleteTitle">
@@ -136,7 +149,15 @@
     </section>
   </dialog>
 
+  <dialog id="imagePreviewDialog" class="transaction-dialog image-preview-dialog" aria-labelledby="imagePreviewTitle">
+    <section class="dialog-card image-preview-card">
+      <div class="dialog-heading"><div><span class="section-kicker">معاينة قبل التنزيل</span><h2 id="imagePreviewTitle">صورة التقرير</h2></div><button id="closeImagePreview" class="close-dialog" type="button" aria-label="إغلاق">×</button></div>
+      <img id="reportImagePreview" class="report-image-preview" alt="معاينة صورة تقرير الحركات">
+      <div class="dialog-actions"><button id="cancelImageDownload" class="btn btn-ghost" type="button">إغلاق</button><button id="downloadReportImage" class="btn btn-green" type="button">تنزيل الصورة PNG</button></div>
+    </section>
+  </dialog>
+
   <script src="./config.js"></script>
-  <script src="./app.js?v=e71d2b7"></script>
+  <script src="./app.js?v=entry-day-modal-2"></script>
 </body>
 </html>

@@ -10,6 +10,8 @@ let currentPage = 1;
 let pageSize = 25;
 let toastTimer;
 let draftRowSequence = 0;
+const LAST_ENTRY_DATE_KEY = 'ledger-last-entry-date';
+let pendingReportImage = null;
 let pendingDeleteId = null;
 let pendingUserAction = null;
 let categoryDialogTarget = null;
@@ -245,6 +247,17 @@ function todayISO() {
     return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+function lastEntryDate() {
+    const savedDate = window.localStorage.getItem(LAST_ENTRY_DATE_KEY);
+    return savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate) ? savedDate : todayISO();
+}
+
+function rememberEntryDate(date) {
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        window.localStorage.setItem(LAST_ENTRY_DATE_KEY, date);
+    }
+}
+
 function setToday() {
     const localDate = todayISO();
     document.getElementById('txDate').value = localDate;
@@ -381,12 +394,10 @@ function renderTable() {
 function addDraftRow() {
     const body = document.getElementById('draftBody');
     const row = document.createElement('tr');
-    const today = todayISO();
     row.dataset.draftId = String(++draftRowSequence);
     row.innerHTML = `
         <td data-label="نوع الحركة"><select class="draft-type" aria-label="نوع الحركة"><option value="spent">مصروف</option><option value="received">استلام عهدة</option></select></td>
         <td data-label="التصنيف"><select class="draft-category" aria-label="التصنيف"></select></td>
-        <td data-label="التاريخ"><input class="draft-date" type="date" value="${today}" aria-label="التاريخ" required></td>
         <td data-label="البيان"><input class="draft-description" type="text" placeholder="البيان" aria-label="البيان" required></td>
         <td data-label="المبلغ"><input class="draft-amount" type="number" min="0.01" step="0.01" placeholder="٠٫٠٠" aria-label="المبلغ" required></td>
         <td data-label="ملاحظات"><input class="draft-notes" type="text" placeholder="ملاحظات" aria-label="ملاحظات اختيارية"></td>
@@ -404,7 +415,7 @@ function readDraftRows() {
         element: row,
         type: row.querySelector('.draft-type').value,
         category: row.querySelector('.draft-category').value,
-        date: row.querySelector('.draft-date').value,
+        date: document.getElementById('dailyEntryDate').value,
         description: row.querySelector('.draft-description').value.trim(),
         amount: Number(row.querySelector('.draft-amount').value),
         notes: row.querySelector('.draft-notes').value.trim() || '—',
@@ -455,7 +466,7 @@ async function saveDraftRows(saveButton) {
         });
         draft.element.querySelector('.draft-type').value = 'spent';
         draft.element.querySelector('.draft-category').value = 'مواصلات';
-        draft.element.querySelector('.draft-date').value = todayISO();
+        rememberEntryDate(draft.date);
         draft.element.querySelector('.draft-description').value = '';
         draft.element.querySelector('.draft-amount').value = '';
         draft.element.querySelector('.draft-notes').value = '';
@@ -493,7 +504,7 @@ function setDialogMode(item = null) {
     document.getElementById('saveBtn').innerHTML = item ? '<span aria-hidden="true">✓</span> حفظ التعديلات' : '<span aria-hidden="true">＋</span> حفظ الحركة';
 
     if (!item) {
-        setToday();
+        document.getElementById('txDate').value = lastEntryDate();
         return;
     }
 
@@ -793,12 +804,23 @@ async function renderPeriodImage(startDate, endDate) {
         return;
     }
 
+    pendingReportImage = { blob, filename: `ledger-${startDate}-to-${endDate}.png` };
+    const preview = document.getElementById('reportImagePreview');
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+    preview.dataset.objectUrl = URL.createObjectURL(blob);
+    preview.src = preview.dataset.objectUrl;
+    document.getElementById('imagePreviewDialog').showModal();
+}
+
+function downloadPendingReportImage() {
+    if (!pendingReportImage) return;
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `ledger-${startDate}-to-${endDate}.png`;
+    link.href = URL.createObjectURL(pendingReportImage.blob);
+    link.download = pendingReportImage.filename;
     link.click();
-    URL.revokeObjectURL(link.href);
-    showToast(`اتحفظت صورة التقرير ${readableDate}.`);
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    document.getElementById('imagePreviewDialog').close();
+    showToast('اتحفظت صورة التقرير على جهازك.');
 }
 
 function clearLocalSession() {
@@ -996,13 +1018,30 @@ document.getElementById('refreshButton').addEventListener('click', async (event)
     }
 });
 
-document.getElementById('addButton').addEventListener('click', () => {
-    document.getElementById('batchPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    document.querySelector('#draftBody .draft-description')?.focus();
+document.getElementById('addButton').addEventListener('click', () => document.getElementById('entryModeDialog').showModal());
+document.getElementById('singleEntryMode').addEventListener('click', () => {
+    document.getElementById('entryModeDialog').close();
+    openDialog();
 });
+document.getElementById('dayEntryMode').addEventListener('click', () => {
+    document.getElementById('entryModeDialog').close();
+    document.getElementById('dailyEntryDate').value = lastEntryDate();
+    if (!document.querySelector('#draftBody tr[data-draft-id]')) addDraftRow();
+    document.getElementById('dailyEntryDialog').showModal();
+    window.setTimeout(() => document.querySelector('#draftBody .draft-description')?.focus(), 0);
+});
+document.getElementById('closeEntryMode').addEventListener('click', () => document.getElementById('entryModeDialog').close());
+document.getElementById('cancelEntryMode').addEventListener('click', () => document.getElementById('entryModeDialog').close());
+document.getElementById('closeDailyEntry').addEventListener('click', () => document.getElementById('dailyEntryDialog').close());
+document.getElementById('cancelDailyEntry').addEventListener('click', () => document.getElementById('dailyEntryDialog').close());
+document.getElementById('addDailyRow').addEventListener('click', addDraftRow);
+document.getElementById('dailyEntryDate').addEventListener('change', updateDraftPreview);
 document.getElementById('closeDialog').addEventListener('click', () => dialog.close());
 document.getElementById('cancelDialog').addEventListener('click', () => dialog.close());
 document.getElementById('exportButton').addEventListener('click', exportPeriodImage);
+document.getElementById('downloadReportImage').addEventListener('click', downloadPendingReportImage);
+document.getElementById('closeImagePreview').addEventListener('click', () => document.getElementById('imagePreviewDialog').close());
+document.getElementById('cancelImageDownload').addEventListener('click', () => document.getElementById('imagePreviewDialog').close());
 document.getElementById('reportFrom').addEventListener('change', () => showToast('اختر تاريخ النهاية ثم اضغط «حفظ صورة الفترة».'));
 document.getElementById('reportTo').addEventListener('change', () => showToast('اضغط «حفظ صورة الفترة» لإنشاء التقرير.'));
 
@@ -1123,6 +1162,7 @@ txForm.addEventListener('submit', async (event) => {
             notes,
         };
         await sendSheetMutation(mutation);
+        if (!editingId) rememberEntryDate(date);
         dialog.close();
         showToast(editingId ? 'اتحفظت التعديلات في Google Sheets.' : 'اتضافت الحركة إلى Google Sheets.');
     } catch (error) {
